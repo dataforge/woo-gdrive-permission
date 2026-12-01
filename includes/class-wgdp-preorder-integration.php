@@ -26,6 +26,8 @@ class WGDP_Preorder_Integration {
 		add_action( 'wcpr_campaign_box_after_notice', array( $this, 'render_campaign_box_note' ), 10, 2 );
 		add_action( 'wcpr_email_reservation_confirmed_after_intro', array( $this, 'render_reservation_email_note' ), 10, 3 );
 		add_action( 'wcpr_email_deadline_reminder_after_details', array( $this, 'render_reservation_email_note' ), 10, 3 );
+		add_action( 'wcpr_email_goal_progress_after_details', array( $this, 'render_reservation_email_note' ), 10, 3 );
+		add_action( 'wcpr_email_goal_reached_after_details', array( $this, 'render_reservation_email_note' ), 10, 3 );
 	}
 
 	/**
