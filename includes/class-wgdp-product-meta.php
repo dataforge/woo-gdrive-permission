@@ -115,6 +115,7 @@ class WGDP_Product_Meta {
 		$released_at   = get_post_meta( $product_id, '_wgdp_released_at', true );
 		?>
 		<div id="wgdp_drive_data" class="panel woocommerce_options_panel">
+			<?php WGDP_Preorder_Integration::render_gdrive_panel_note( $product_id, $release_mode ); ?>
 			<div class="options_group show_if_simple show_if_external hide_if_variable">
 				<?php $this->render_drive_fields( '', $resources, $account_id ); ?>
 			</div>
@@ -162,7 +163,10 @@ class WGDP_Product_Meta {
 					<span class="description"><?php
 						echo '<strong>' . esc_html__( 'Immediate', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Drive access is granted as soon as the buyer verifies their email.', 'woo-gdrive-permission' ) . '<br>';
 						echo '<strong>' . esc_html__( 'Manual Release', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Drive access is held until you manually click "Release Digital Now". Useful for pre-orders or unreleased content.', 'woo-gdrive-permission' ) . '<br>';
-						echo '<strong>' . esc_html__( 'Min Sales Qty', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Drive access is held until total sales across all variations reach the threshold. Useful for crowdfunding-style releases.', 'woo-gdrive-permission' );
+						echo '<strong>' . esc_html__( 'Min Sales Qty', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Buyers pay at checkout as usual; only their Drive access is held until total sales across all variations reach the threshold.', 'woo-gdrive-permission' );
+						if ( WGDP_Preorder_Integration::is_active() ) {
+							echo ' ' . esc_html__( 'To charge customers only if enough people commit, use the Conditional Preorder tab instead.', 'woo-gdrive-permission' );
+						}
 					?></span>
 				</p>
 

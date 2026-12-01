@@ -27,8 +27,11 @@ class WGDP_Blocks_Integration implements IntegrationInterface {
 	 * Provide qualifying items data to the checkout block script.
 	 */
 	public function get_script_data() {
+		$items = did_action( 'woocommerce_blocks_loaded' ) ? WGDP_Product_Meta::get_qualifying_cart_items() : array();
 		return array(
 			'qualifyingItems' => $this->get_qualifying_items(),
+			// Same wording as classic checkout (release mode / preorder aware).
+			'introText'       => empty( $items ) ? '' : WGDP_Classic_Checkout::get_intro_text( $items ),
 		);
 	}
 

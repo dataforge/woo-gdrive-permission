@@ -29,26 +29,8 @@ class WGDP_Classic_Checkout {
 			return;
 		}
 
-		// Determine the release mode description.
-		$has_min_sales    = false;
-		$has_manual       = false;
-		foreach ( $items as $item ) {
-			$mode = WGDP_Release_Gate::get_effective_release_mode( $item['product_id'], $item['variation_id'] ?: 0 );
-			if ( 'min_sales_qty' === $mode ) {
-				$has_min_sales = true;
-			} elseif ( 'manual_release' === $mode ) {
-				$has_manual = true;
-			}
-		}
-
 		echo '<h3>' . esc_html__( 'Digital Access Recipients', 'woo-gdrive-permission' ) . '</h3>';
-		if ( $has_min_sales ) {
-			echo '<p>' . esc_html__( 'Enter your Google account email below to receive access once the product reaches its minimum sales goal. If you skip this now, you will receive an email after purchase with a link to provide it later.', 'woo-gdrive-permission' ) . '</p>';
-		} elseif ( $has_manual ) {
-			echo '<p>' . esc_html__( 'Enter your Google account email below to receive access once it becomes available. If you skip this now, you will receive an email after purchase with a link to provide it later.', 'woo-gdrive-permission' ) . '</p>';
-		} else {
-			echo '<p>' . esc_html__( 'Enter the Google account email for each recipient to grant access right away. If you skip this now, you will receive an email after purchase with a link to provide it later.', 'woo-gdrive-permission' ) . '</p>';
-		}
+		echo '<p>' . esc_html( self::get_intro_text( $items ) ) . '</p>';
 		echo '<div id="wgdp-classic-recipients" class="woocommerce-additional-fields__field-wrapper">';
 
 		foreach ( $items as $item ) {
@@ -92,6 +74,46 @@ class WGDP_Classic_Checkout {
 		}
 
 		echo '</div>';
+	}
+
+	/**
+	 * Intro text above the recipient fields, shared by classic and block checkout.
+	 *
+	 * @param array $items Qualifying cart items (WGDP_Product_Meta::get_qualifying_cart_items()).
+	 * @return string
+	 */
+	public static function get_intro_text( $items ) {
+		$has_preorder  = false;
+		$has_min_sales = false;
+		$has_manual    = false;
+		$preorder_item = null;
+		foreach ( $items as $item ) {
+			if ( WGDP_Preorder_Integration::product_is_live_preorder( $item['product_id'] ) ) {
+				$has_preorder  = true;
+				$preorder_item = $item;
+			}
+			$mode = WGDP_Release_Gate::get_effective_release_mode( $item['product_id'], $item['variation_id'] ?: 0 );
+			if ( 'min_sales_qty' === $mode ) {
+				$has_min_sales = true;
+			} elseif ( 'manual_release' === $mode ) {
+				$has_manual = true;
+			}
+		}
+
+		if ( $has_preorder ) {
+			return sprintf(
+				/* translators: %s: when access is granted, e.g. "once you are charged and the content is released" */
+				__( 'Enter the Google account email that should receive access. Nothing is shared before then: access is granted %s. If you skip this now, you will receive an email after you are charged with a link to provide it.', 'woo-gdrive-permission' ),
+				WGDP_Preorder_Integration::access_condition( $preorder_item['product_id'], $preorder_item['variation_id'] ?: 0 )
+			);
+		}
+		if ( $has_min_sales ) {
+			return __( 'Enter your Google account email below to receive access once the product reaches its minimum sales goal. If you skip this now, you will receive an email after purchase with a link to provide it later.', 'woo-gdrive-permission' );
+		}
+		if ( $has_manual ) {
+			return __( 'Enter your Google account email below to receive access once it becomes available. If you skip this now, you will receive an email after purchase with a link to provide it later.', 'woo-gdrive-permission' );
+		}
+		return __( 'Enter the Google account email for each recipient to grant access right away. If you skip this now, you will receive an email after purchase with a link to provide it later.', 'woo-gdrive-permission' );
 	}
 
 	/**
