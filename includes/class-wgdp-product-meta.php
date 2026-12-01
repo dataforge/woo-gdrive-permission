@@ -17,10 +17,12 @@ class WGDP_Product_Meta {
 		add_filter( 'woocommerce_product_data_tabs', array( $this, 'add_product_tab' ) );
 		add_action( 'woocommerce_product_data_panels', array( $this, 'render_product_panel' ) );
 		add_action( 'woocommerce_process_product_meta', array( $this, 'save_product_meta' ) );
+		add_action( 'woocommerce_process_product_meta', array( $this, 'reopen_stopped_grants' ), 99 );
 
 		// Variation fields.
 		add_action( 'woocommerce_product_after_variable_attributes', array( $this, 'render_variation_fields' ), 10, 3 );
 		add_action( 'woocommerce_save_product_variation', array( $this, 'save_variation_meta' ), 10, 2 );
+		add_action( 'woocommerce_save_product_variation', array( $this, 'reopen_stopped_variation_grants' ), 99, 1 );
 
 		// AJAX endpoints.
 		add_action( 'wp_ajax_wgdp_browse_drive_files', array( $this, 'ajax_browse_drive_files' ) );
@@ -262,6 +264,11 @@ class WGDP_Product_Meta {
 							<span class="wgdp-resource-row-info">
 								<strong><?php echo esc_html( $res['name'] ?? $res['id'] ); ?></strong>
 								<a href="<?php echo esc_url( WGDP_Google_Drive::build_web_link( $res['id'], $res['type'] ?? '' ) ); ?>" target="_blank"><?php esc_html_e( 'View', 'woo-gdrive-permission' ); ?></a>
+								<?php if ( 'folder' === ( $res['type'] ?? '' ) || WGDP_Google_Drive::is_folder( $res['type'] ?? '' ) ) : ?>
+									<em class="wgdp-folder-warning" style="display:block;color:#996800;">
+										<?php esc_html_e( 'Folder: Google Drive will refuse to share it if it contains any file not added through "Browse GDrive" / "Google Picker" (this app can only share files it was given). Adding the individual files is more reliable.', 'woo-gdrive-permission' ); ?>
+									</em>
+								<?php endif; ?>
 								<?php if ( $is_retired ) : ?>
 									<span class="wgdp-badge--retired"><?php esc_html_e( 'Retired', 'woo-gdrive-permission' ); ?></span>
 									<?php if ( 'retired_missing' === $res_status ) : ?>
@@ -294,6 +301,25 @@ class WGDP_Product_Meta {
 	/**
 	 * Save simple product meta.
 	 */
+	/**
+	 * After a product's Drive settings are saved, let grants that had stopped
+	 * retrying (permanent errors / exhausted retries) try again automatically.
+	 */
+	public function reopen_stopped_grants( $post_id ) {
+		if ( ! current_user_can( 'edit_post', $post_id ) ) {
+			return;
+		}
+		WGDP_Entitlements::instance()->reopen_stopped_grants_for_product( (int) $post_id );
+	}
+
+	public function reopen_stopped_variation_grants( $variation_id ) {
+		$parent_id = (int) wp_get_post_parent_id( $variation_id );
+		if ( ! $parent_id || ! current_user_can( 'edit_post', $parent_id ) ) {
+			return;
+		}
+		WGDP_Entitlements::instance()->reopen_stopped_grants_for_product( $parent_id, (int) $variation_id );
+	}
+
 	public function save_product_meta( $post_id ) {
 		if ( ! current_user_can( 'edit_post', $post_id ) ) {
 			return;

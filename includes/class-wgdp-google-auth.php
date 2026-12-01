@@ -146,7 +146,17 @@ class WGDP_Google_Auth {
 	 */
 	public function force_refresh_access_token( $account_id ) {
 		delete_transient( 'wgdp_access_token_' . $account_id );
-		return $this->refresh_access_token( $account_id );
+		$token = $this->refresh_access_token( $account_id );
+
+		// A concurrent request won the refresh race: use the token it obtained
+		// instead of failing this request.
+		if ( is_wp_error( $token ) && 'wgdp_refresh_race' === $token->get_error_code() ) {
+			$winner = get_transient( 'wgdp_access_token_' . $account_id );
+			if ( $winner ) {
+				return $winner;
+			}
+		}
+		return $token;
 	}
 
 	/**

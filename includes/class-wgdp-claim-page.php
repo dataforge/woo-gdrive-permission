@@ -201,6 +201,13 @@ class WGDP_Claim_Page {
 		}
 
 		if ( 'revoked' === $entitlement['grant_status'] ) {
+			if ( WGDP_Entitlements::REVOCATION_REASON_INVALID_RECIPIENT === ( $entitlement['revocation_reason'] ?? '' ) ) {
+				$this->post_result = $this->wrap_content( $this->error_content( sprintf(
+					'%s is not a Google account, so Google Drive cannot share this purchase with it. Use the link emailed to the order\'s billing address to provide a Google account email, or contact the store.',
+					$entitlement['recipient_email']
+				) ) );
+				return;
+			}
 			$this->post_result = $this->wrap_content( $this->error_content( 'This access has been revoked.' ) );
 			return;
 		}
@@ -212,6 +219,10 @@ class WGDP_Claim_Page {
 		if ( 'verified' === $entitlement['verification_status'] && 'granted' !== $entitlement['grant_status'] ) {
 			if ( 'pending_release' === $entitlement['grant_status'] ) {
 				$this->post_result = $this->wrap_content( $this->pending_release_content() );
+			} elseif ( 'error' === $entitlement['grant_status'] && (int) ( $entitlement['grant_retries'] ?? 0 ) >= WGDP_Entitlements::MAX_GRANT_RETRIES ) {
+				$this->post_result = $this->wrap_content( $this->error_content(
+					'Your identity has been verified, but Google Drive could not share this file. The store has been notified and will grant your access once it is fixed; you will receive an email then.'
+				) );
 			} elseif ( 'error' === $entitlement['grant_status'] ) {
 				$this->post_result = $this->wrap_content( $this->error_content(
 					'Your identity has been verified, but we encountered an error granting access. We will retry automatically. Please check back later.'
@@ -277,8 +288,25 @@ class WGDP_Claim_Page {
 				$grant_result = self::grant_drive_access_for_entitlement( $eg, count( $all_to_grant ) > 1 );
 
 				if ( is_wp_error( $grant_result ) ) {
-					$ent->mark_error( $eg['id'], $grant_result->get_error_message() );
-					$had_errors = true;
+					$failure_class = $ent->record_grant_failure( $eg, $grant_result );
+					$had_errors    = true;
+					if ( 'invalid_recipient' === $failure_class ) {
+						$outcome = $ent->get_last_invalid_recipient_outcome();
+						if ( in_array( $outcome, array( 'sent', 'already_sent', 'not_sent' ), true ) ) {
+							$had_invalid_recipient = true;
+							$invalid_outcome       = $outcome;
+						} elseif ( 'escalated' === $outcome ) {
+							$had_permanent_err = true;
+						} elseif ( 'none' === $outcome ) {
+							$after = $ent->get( (int) $eg['id'] );
+							if ( $after && 'error' === $after['grant_status'] && (int) $after['grant_retries'] >= WGDP_Entitlements::MAX_GRANT_RETRIES ) {
+								$had_permanent_err = true; // retries just ran out; admin was alerted
+							}
+						}
+						// 'retry' / 'none': fall through to the generic "we will retry" message.
+					} elseif ( 'permanent' === $failure_class ) {
+						$had_permanent_err = true;
+					}
 					if ( WGDP_Google_Auth::is_account_error( $grant_result ) ) {
 						$had_account_err = true;
 						// Alert the admin (one email per claim request) so a
@@ -366,6 +394,19 @@ class WGDP_Claim_Page {
 					$this->post_result = $this->wrap_content( $this->error_content(
 						'Your identity has been verified, but this Drive file is no longer available. Please contact the store for assistance.'
 					) );
+				} elseif ( ! empty( $had_invalid_recipient ) ) {
+					$next_step = ( isset( $invalid_outcome ) && in_array( $invalid_outcome, array( 'sent', 'already_sent' ), true ) )
+						? 'We have emailed the order\'s billing address a link to provide a Google account email instead.'
+						: 'Please contact the store with a Google account email address to receive access.';
+					$this->post_result = $this->wrap_content( $this->error_content( sprintf(
+						'Your email address is verified, but %s is not a Google account, so Google Drive cannot share this purchase with it. %s',
+						$result['entitlement']['recipient_email'],
+						$next_step
+					) ) );
+				} elseif ( ! empty( $had_permanent_err ) ) {
+					$this->post_result = $this->wrap_content( $this->error_content(
+						'Your identity has been verified, but Google Drive would not share this file as it is currently set up. The store has been notified and will grant your access once it is fixed; you will receive an email then.'
+					) );
 				} elseif ( $had_account_err ) {
 					$this->post_result = $this->wrap_content( $this->error_content(
 						'Your identity has been verified. We are experiencing a temporary issue connecting to Google Drive, so your access cannot be granted at this moment. We will continue processing this automatically and you will receive further instructions by email. No action is needed from you.'
@@ -439,6 +480,12 @@ class WGDP_Claim_Page {
 		}
 
 		if ( 'revoked' === $entitlement['grant_status'] ) {
+			if ( WGDP_Entitlements::REVOCATION_REASON_INVALID_RECIPIENT === ( $entitlement['revocation_reason'] ?? '' ) ) {
+				return $this->wrap_content( $this->error_content( sprintf(
+					'%s is not a Google account, so Google Drive cannot share this purchase with it. Use the link emailed to the order\'s billing address to provide a Google account email, or contact the store.',
+					$entitlement['recipient_email']
+				) ) );
+			}
 			return $this->wrap_content( $this->error_content( 'This access has been revoked.' ) );
 		}
 
@@ -449,6 +496,10 @@ class WGDP_Claim_Page {
 		if ( 'verified' === $entitlement['verification_status'] && 'granted' !== $entitlement['grant_status'] ) {
 			if ( 'pending_release' === $entitlement['grant_status'] ) {
 				return $this->wrap_content( $this->pending_release_content() );
+			} elseif ( 'error' === $entitlement['grant_status'] && (int) ( $entitlement['grant_retries'] ?? 0 ) >= WGDP_Entitlements::MAX_GRANT_RETRIES ) {
+				return $this->wrap_content( $this->error_content(
+					'Your identity has been verified, but Google Drive could not share this file. The store has been notified and will grant your access once it is fixed; you will receive an email then.'
+				) );
 			} elseif ( 'error' === $entitlement['grant_status'] ) {
 				return $this->wrap_content( $this->error_content(
 					'Your identity has been verified, but we encountered an error granting access. We will retry automatically. Please check back later.'
@@ -577,7 +628,27 @@ class WGDP_Claim_Page {
 				// permission so it isn't left granting access forever with no
 				// entitlement row tracking it for later revocation.
 				if ( '' !== $permission_id ) {
-					$drive->delete_permission( $entitlement['cloud_asset_id'], $permission_id, $entitlement['account_id'] );
+					// Drive permission IDs identify the grantee, so this may be the same
+					// permission another of this customer's entitlements relies on (e.g. a
+					// second order for the same file). Use the shared-aware delete.
+					$orphan                           = $entitlement;
+					$orphan['provider_permission_id'] = $permission_id;
+					$cleanup                          = $ent->delete_drive_permission_for_row( $orphan );
+					if ( is_wp_error( $cleanup ) ) {
+						// No row tracks this permission any more, so cron will never retry
+						// the delete: leave a trail for the admin.
+						$order = wc_get_order( $entitlement['order_id'] );
+						if ( $order ) {
+							$order->add_order_note( sprintf(
+								'WGDP: A Drive permission (%s) was created for %s on file %s but could not be recorded or cleaned up (%s). Check the file\'s sharing in Google Drive.',
+								$permission_id,
+								$entitlement['recipient_email'],
+								$entitlement['cloud_asset_id'],
+								$cleanup->get_error_message()
+							) );
+						}
+						error_log( sprintf( 'WGDP: Orphaned Drive permission %s on %s for entitlement #%d: %s', $permission_id, $entitlement['cloud_asset_id'], (int) $entitlement['id'], $cleanup->get_error_message() ) );
+					}
 				}
 				return new WP_Error( 'wgdp_grant_not_recorded', 'Could not record the granted permission.' );
 			}
@@ -606,6 +677,13 @@ class WGDP_Claim_Page {
 			return;
 		}
 		if ( 'revoked' === $entitlement['grant_status'] ) {
+			if ( WGDP_Entitlements::REVOCATION_REASON_INVALID_RECIPIENT === ( $entitlement['revocation_reason'] ?? '' ) ) {
+				$this->post_result = $this->wrap_content( $this->error_content( sprintf(
+					'%s is not a Google account, so Google Drive cannot share this purchase with it. Use the link emailed to the order\'s billing address to provide a Google account email, or contact the store.',
+					$entitlement['recipient_email']
+				) ) );
+				return;
+			}
 			$this->post_result = $this->wrap_content( $this->error_content( 'This access has been revoked.' ) );
 			return;
 		}

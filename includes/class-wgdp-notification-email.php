@@ -327,6 +327,78 @@ class WGDP_Notification_Email {
 	}
 
 	/**
+	 * Alert the admin about a Drive grant that needs manual attention (a share
+	 * Google will never accept as configured, or retries exhausted).
+	 * Deduplicated per $dedupe_key for a day so one bad folder can't flood the inbox.
+	 *
+	 * @param string $title      Short problem summary (used in the subject).
+	 * @param string $error      Google's error message.
+	 * @param array  $row        Entitlement row.
+	 * @param string $dedupe_key Key identifying this problem.
+	 */
+	public static function send_admin_grant_alert( $title, $error, $row, $dedupe_key, $retries_stopped = true ) {
+		$transient = 'wgdp_grant_alert_' . md5( $dedupe_key );
+		if ( get_transient( $transient ) ) {
+			return false;
+		}
+
+		$admin_email = get_option( 'admin_email' );
+		if ( ! is_email( $admin_email ) ) {
+			return false;
+		}
+
+		$site_name   = get_bloginfo( 'name' );
+		$manager_url = admin_url( 'admin.php?page=wgdp' );
+		$subject     = sprintf( '[%s] Google Drive grant needs attention — %s', $site_name, $title );
+
+		$content = '<h2 style="color:#333;margin:0 0 16px;">Google Drive access could not be granted</h2>'
+			. '<p style="color:#555;font-size:15px;line-height:1.6;">' . esc_html( $title ) . '.</p>'
+			. '<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">'
+			. '<tr><td style="padding:6px 12px;color:#888;">Order</td><td style="padding:6px 12px;color:#333;">#' . esc_html( (string) ( $row['order_id'] ?? '' ) ) . '</td></tr>'
+			. '<tr><td style="padding:6px 12px;color:#888;">Product</td><td style="padding:6px 12px;color:#333;">' . esc_html( WGDP_Entitlements::get_product_name( $row ) ) . '</td></tr>'
+			. '<tr><td style="padding:6px 12px;color:#888;">Drive file</td><td style="padding:6px 12px;color:#333;">' . esc_html( (string) ( $row['cloud_asset_id'] ?? '' ) ) . '</td></tr>'
+			. '<tr><td style="padding:6px 12px;color:#888;vertical-align:top;">Google said</td><td style="padding:6px 12px;color:#333;">' . esc_html( $error ) . '</td></tr>'
+			. '</table>'
+			. ( $retries_stopped
+				? ''
+				: '<p style="color:#555;font-size:15px;line-height:1.6;">Automatic retries are continuing; this is usually a Google-side outage or rate limit, or a network problem on this server. If it persists, check the Google account connection in the plugin settings.</p>' )
+			. ( ! $retries_stopped ? '' : '<p style="color:#555;font-size:15px;line-height:1.6;">Automatic retries have stopped for this grant. A common cause is a shared <strong>folder</strong> containing files that were not added through "Browse GDrive" / "Google Picker" — this app can only share files it was given access to. Prefer adding individual files to the product. Saving the product restarts automatic retries for its waiting customers, or use <strong>Retry Grant</strong> in the Access Manager.</p>' )
+			. '<div style="text-align:center;margin:24px 0;">'
+			. '<a href="' . esc_url( $manager_url ) . '" style="display:inline-block;background:#b32d2e;color:#fff;text-decoration:none;padding:12px 32px;border-radius:4px;font-size:16px;font-weight:600;">Open Access Manager</a>'
+			. '</div>'
+			. '<p style="color:#888;font-size:14px;">Further alerts for the same problem are suppressed for 24 hours.</p>';
+
+		$html   = self::get_html_wrapper( $content, $site_name );
+		$result = self::send( $admin_email, $subject, $html );
+		// Only suppress repeats once an alert actually went out; a failed send must
+		// not silence the only signal for a grant that is no longer retried.
+		if ( true === $result ) {
+			set_transient( $transient, 1, DAY_IN_SECONDS );
+		}
+		return $result;
+	}
+
+	/**
+	 * Tell the customer the recipient address isn't a Google account and give
+	 * them the self-service link to provide one.
+	 */
+	public static function send_invalid_recipient_email( $to, $order_id, $product_name, $bad_email, $url ) {
+		$site_name = get_bloginfo( 'name' );
+		$subject   = sprintf( 'Action needed: a Google account is required for %s', $product_name );
+
+		$content = '<h2 style="color:#333;margin:0 0 16px;">We need a Google account email</h2>'
+			. '<p style="color:#555;font-size:15px;line-height:1.6;">We tried to share <strong>' . esc_html( $product_name ) . '</strong> (order #' . esc_html( (string) $order_id ) . ') with <strong>' . esc_html( $bad_email ) . '</strong>, but Google Drive reports that this address is not a Google account, so it cannot be given access.</p>'
+			. '<p style="color:#555;font-size:15px;line-height:1.6;">Please provide an email address that is a Google account (for example a Gmail address, or a work/school address that signs in to Google). You can create a free Google account for an existing email address at accounts.google.com.</p>'
+			. '<div style="text-align:center;margin:24px 0;">'
+			. '<a href="' . esc_url( $url ) . '" style="display:inline-block;background:#2271b1;color:#fff;text-decoration:none;padding:12px 32px;border-radius:4px;font-size:16px;font-weight:600;">Provide a Google Account</a>'
+			. '</div>'
+			. '<p style="color:#888;font-size:14px;">Or copy this link into your browser: ' . esc_html( $url ) . '</p>';
+
+		$html = self::get_html_wrapper( $content, $site_name );
+		return self::send( $to, $subject, $html );
+	}
+
+	/**
 	 * Send an HTML email via wp_mail.
 	 */
 	private static function send( $to, $subject, $html ) {

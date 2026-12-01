@@ -625,7 +625,7 @@ class WGDP_Release_Gate {
 
 				$result = WGDP_Claim_Page::grant_drive_access_for_entitlement( $row, true );
 				if ( is_wp_error( $result ) ) {
-					$ent->mark_error( $row['id'], $result->get_error_message() );
+					$ent->record_grant_failure( $row, $result );
 				} else {
 					$order_ids_to_check[ $row['order_id'] ] = true;
 					// null means the entitlement was already granted (e.g. by an
@@ -683,7 +683,7 @@ class WGDP_Release_Gate {
 				}
 				$result   = WGDP_Claim_Page::grant_drive_access_for_entitlement( $row, true );
 				if ( is_wp_error( $result ) ) {
-					$ent->mark_error( $row['id'], $result->get_error_message() );
+					$ent->record_grant_failure( $row, $result );
 				} else {
 					$order_ids_to_check[ $row['order_id'] ] = true;
 					// null means the entitlement was already granted (e.g. by an

@@ -603,6 +603,72 @@ class WGDP_Self_Service {
 	}
 
 	/**
+	 * Email the order's billing address the self-service link after Google Drive
+	 * rejected a recipient as not being a Google account.
+	 *
+	 * Deduplicated per order + rejected address (not per item, so a multi-item
+	 * order gets one email), under a lock, and re-sent at most once an hour so a
+	 * customer who re-submits the same address after fixing it hears back again.
+	 *
+	 * @param WC_Order $order Order.
+	 * @param array    $row   Entitlement row of the rejected recipient.
+	 * @return string 'sent', 'already_sent' or 'not_sent'.
+	 */
+	public function send_invalid_recipient_link( $order, $row ) {
+		if ( ! $order instanceof WC_Order ) {
+			return 'not_sent';
+		}
+		$order_id = $order->get_id();
+		$address  = strtolower( (string) $row['recipient_email'] );
+
+		$result = WGDP_DB::with_named_lock(
+			'wgdp_invalid_recipient_' . $order_id,
+			5,
+			function () use ( $order_id, $address, $row ) {
+				$order = wc_get_order( $order_id );
+				if ( ! $order ) {
+					return 'not_sent';
+				}
+				$sent = json_decode( (string) $order->get_meta( '_wgdp_invalid_recipient_notified' ), true );
+				$sent = is_array( $sent ) ? $sent : array();
+				// Older format stored a list of keys; only the timestamp map is meaningful.
+				$sent = array_filter( $sent, 'is_int' );
+
+				if ( isset( $sent[ $address ] ) && ( time() - (int) $sent[ $address ] ) < HOUR_IN_SECONDS ) {
+					return 'already_sent';
+				}
+
+				$to = $order->get_billing_email();
+				if ( ! is_email( $to ) ) {
+					return 'not_sent';
+				}
+
+				$mail = WGDP_Notification_Email::send_invalid_recipient_email(
+					$to,
+					$order_id,
+					WGDP_Entitlements::get_product_name( $row ),
+					(string) $row['recipient_email'],
+					$this->build_self_service_url( $order )
+				);
+				if ( true !== $mail ) {
+					return 'not_sent';
+				}
+
+				$fresh = wc_get_order( $order_id );
+				if ( $fresh ) {
+					$sent[ $address ] = time();
+					$fresh->update_meta_data( '_wgdp_invalid_recipient_notified', wp_json_encode( $sent ) );
+					$fresh->save();
+				}
+				return 'sent';
+			},
+			'lock_failed'
+		);
+
+		return in_array( $result, array( 'sent', 'already_sent' ), true ) ? $result : 'not_sent';
+	}
+
+	/**
 	 * Filter the_content to display the self-service form on the plugin page.
 	 */
 	public function filter_page_content( $content ) {

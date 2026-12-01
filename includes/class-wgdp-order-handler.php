@@ -394,6 +394,8 @@ class WGDP_Order_Handler {
 						// restored) must reactivate it — a plain INSERT would collide with
 						// that row and fail every time, permanently blocking recreation.
 						'reuse_revoked'   => true,
+						// Never recreate an address Google rejected as not a Google account.
+						'skip_invalid_recipient' => true,
 					) );
 
 					if ( is_wp_error( $result ) ) {

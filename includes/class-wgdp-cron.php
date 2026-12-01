@@ -198,7 +198,7 @@ class WGDP_Cron {
 				}
 				$result = WGDP_Claim_Page::grant_drive_access_for_entitlement( $row, true );
 				if ( is_wp_error( $result ) ) {
-					$ent->mark_error( $row['id'], $result->get_error_message() );
+					$ent->record_grant_failure( $row, $result );
 				} else {
 					// null means the entitlement was already granted (e.g. by an
 					// overlapping release-gate batch) — not a fresh grant, so don't
@@ -219,7 +219,7 @@ class WGDP_Cron {
 		$after_id      = (int) get_option( $cursor_option, 0 );
 		$drained       = false;
 		for ( $page = 0; $page < 10; $page++ ) {
-			$rows = $ent->get_failed_verified( 20, 50, $after_id );
+			$rows = $ent->get_failed_verified( 20, WGDP_Entitlements::MAX_GRANT_RETRIES, $after_id );
 			if ( empty( $rows ) ) {
 				$drained = true;
 				break;
@@ -272,7 +272,7 @@ class WGDP_Cron {
 						}
 					}
 
-					$ent->mark_error( $row['id'], $result->get_error_message() );
+					$ent->record_grant_failure( $row, $result );
 					continue;
 				}
 

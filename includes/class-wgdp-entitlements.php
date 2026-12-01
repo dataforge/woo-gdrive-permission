@@ -13,6 +13,10 @@ class WGDP_Entitlements {
 	const REVOCATION_REASON_REASSIGNMENT        = 'reassignment_requested';
 	const REVOCATION_REASON_REPROVISION         = 'reprovision';
 	const REVOCATION_REASON_SELF_SERVICE_RETRY  = 'self_service_retry';
+	const REVOCATION_REASON_INVALID_RECIPIENT   = 'invalid_recipient';
+
+	/** Cap for automatic grant retries of unclassified errors (cron + Access Manager badge). */
+	const MAX_GRANT_RETRIES = 50;
 
 	public static function instance() {
 		if ( null === self::$instance ) {
@@ -188,8 +192,8 @@ class WGDP_Entitlements {
 	 */
 	public function mark_granted( $id, $permission_id ) {
 		global $wpdb;
-		$table = $this->table();
-		return $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$table  = $this->table();
+		$result = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
 				"UPDATE {$table}
 				 SET grant_status = 'granted',
@@ -205,7 +209,9 @@ class WGDP_Entitlements {
 				current_time( 'mysql', true ),
 				$id
 			)
-		);
+		) ?: 0;
+		delete_transient( 'wgdp_transient_since_' . (int) $id );
+		return $result;
 	}
 
 	/**
@@ -213,6 +219,13 @@ class WGDP_Entitlements {
 	 */
 	public function mark_revoked( $id, $reason = self::REVOCATION_REASON_MANUAL ) {
 		$row = $this->get( $id );
+
+		// Already revoked: keep the original revocation (and its reason, which slot
+		// accounting depends on) rather than overwriting it from a stale snapshot.
+		// Report success, since the row is in the requested state.
+		if ( $row && 'revoked' === $row['grant_status'] ) {
+			return 1;
+		}
 
 		// When revoking a pending row that still holds a live claim token, we
 		// opportunistically transfer that token to a pending sibling so the
@@ -297,6 +310,13 @@ class WGDP_Entitlements {
 	 * @return int|false Rows updated, or false on failure.
 	 */
 	private function write_revoked_row( $id, $reason, $clear_claim ) {
+		// Re-check at write time (callers' snapshots may be stale): never overwrite an
+		// existing revocation's reason, which slot accounting depends on.
+		$current = $this->get( $id );
+		if ( $current && 'revoked' === $current['grant_status'] ) {
+			return 1;
+		}
+
 		$data = array(
 			'grant_status'       => 'revoked',
 			'revoked_at'         => current_time( 'mysql', true ),
@@ -415,6 +435,346 @@ class WGDP_Entitlements {
 				$id
 			)
 		);
+	}
+
+	/**
+	 * Record a grant error without consuming the retry budget (rate limits, Google
+	 * outages, network/lock failures): these clear on their own, so they must not
+	 * exhaust MAX_GRANT_RETRIES and strand the grant.
+	 */
+	public function mark_error_transient( $id, $error ) {
+		global $wpdb;
+		$table = $this->table();
+		return $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"UPDATE {$table} SET grant_status = 'error', grant_error = %s WHERE id = %d AND grant_status != 'revoked'",
+				$error,
+				$id
+			)
+		);
+	}
+
+	/**
+	 * Record a grant error that retrying cannot fix: exhaust the retry budget so
+	 * cron stops hammering the Drive API with a request that will always fail.
+	 * An admin retry (or fixing the product's resources) can still re-attempt it.
+	 */
+	public function mark_error_final( $id, $error ) {
+		global $wpdb;
+		$table = $this->table();
+		return $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"UPDATE {$table} SET grant_status = 'error', grant_error = %s, grant_retries = GREATEST(grant_retries, %d) WHERE id = %d AND grant_status != 'revoked'",
+				$error,
+				self::MAX_GRANT_RETRIES,
+				$id
+			)
+		);
+	}
+
+	/**
+	 * Outcome of the last invalid-recipient handling in this request, for the
+	 * claim page's message: 'sent', 'already_sent', 'not_sent', or 'escalated'.
+	 *
+	 * @var string
+	 */
+	private $last_invalid_recipient_outcome = '';
+
+	public function get_last_invalid_recipient_outcome() {
+		return $this->last_invalid_recipient_outcome;
+	}
+
+	/**
+	 * Reset the retry budget before an admin-initiated retry, so one transient
+	 * failure after an admin fixed the cause doesn't leave the row past the cap.
+	 */
+	public function reset_grant_retries( $id ) {
+		global $wpdb;
+		$table = $this->table();
+		delete_transient( 'wgdp_transient_since_' . (int) $id );
+		return $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare( "UPDATE {$table} SET grant_retries = 0 WHERE id = %d AND grant_status != 'revoked'", $id )
+		);
+	}
+
+	/**
+	 * Give stopped grants for a product another round of automatic retries.
+	 * Called when the product's Drive settings are saved: the usual fix for a
+	 * permanent error (e.g. replacing a folder with its files) is a product edit,
+	 * and customers were told they'd get an email once it's fixed.
+	 *
+	 * @param int $product_id   Parent product ID.
+	 * @param int $variation_id Variation ID, or 0 for all of the product's rows.
+	 * @return int Rows reopened.
+	 */
+	public function reopen_stopped_grants_for_product( $product_id, $variation_id = 0 ) {
+		global $wpdb;
+		$table = $this->table();
+		$where = "product_id = %d AND grant_status = 'error' AND verification_status = 'verified' AND grant_retries >= %d";
+		$args  = array( (int) $product_id, self::MAX_GRANT_RETRIES );
+		if ( $variation_id ) {
+			$where .= ' AND variation_id = %d';
+			$args[] = (int) $variation_id;
+		}
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE {$where}", $args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		foreach ( $ids as $id ) {
+			delete_transient( 'wgdp_transient_since_' . (int) $id );
+		}
+		return (int) $wpdb->query( $wpdb->prepare( "UPDATE {$table} SET grant_retries = 0 WHERE {$where}", $args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
+	/**
+	 * Record a failed grant according to what kind of failure it was.
+	 *
+	 * Replaces a plain mark_error() at every grant call site:
+	 * - invalid_recipient: the address isn't a Google account. Revoke the
+	 *   recipient's ungranted rows (freeing the slot) and email the order's
+	 *   billing address the self-service link to provide a Google account.
+	 * - permanent: stop retrying and alert the admin (product misconfiguration).
+	 * - transient: keep retrying without spending the retry budget for up to
+	 *   TRANSIENT_GRACE; alert the admin after 12 hours; after the grace period
+	 *   the failures count toward the cap like any other error.
+	 * - other: retry with the cap; alert the admin once the cap is reached.
+	 *
+	 * @param array|int $row   Entitlement row or ID.
+	 * @param WP_Error  $error Grant error.
+	 * @return string Classification (see WGDP_Google_Drive::classify_error()), or 'revoked'.
+	 */
+	public function record_grant_failure( $row, $error ) {
+		if ( ! is_array( $row ) ) {
+			$row = $this->get( (int) $row );
+		}
+		$message = is_wp_error( $error ) ? $error->get_error_message() : (string) $error;
+		if ( ! $row ) {
+			return 'other';
+		}
+
+		// The row was revoked meanwhile (e.g. a sibling's invalid-recipient handling
+		// earlier in the same loop): nothing to record.
+		if ( is_wp_error( $error ) && 'wgdp_entitlement_revoked' === $error->get_error_code() ) {
+			return 'revoked';
+		}
+
+		$class = WGDP_Google_Drive::classify_error( $error );
+
+		switch ( $class ) {
+			case 'invalid_recipient':
+				$this->handle_invalid_recipient( $row, $message );
+				break;
+
+			case 'permanent':
+				$this->mark_error_final( $row['id'], $message );
+				$this->alert_admin_permanent( $row, $message );
+				break;
+
+			case 'transient':
+				$since_key = 'wgdp_transient_since_' . (int) $row['id'];
+				$since     = (int) get_transient( $since_key );
+				if ( ! $since ) {
+					$since = time();
+					set_transient( $since_key, $since, 14 * DAY_IN_SECONDS );
+				}
+				$age = time() - $since;
+				if ( $age > 3 * DAY_IN_SECONDS ) {
+					// Still failing after days: spend the budget so it eventually stops.
+					$this->record_capped_error( $row, $message );
+				} else {
+					$this->mark_error_transient( $row['id'], $message );
+				}
+				if ( $age > 12 * HOUR_IN_SECONDS ) {
+					WGDP_Notification_Email::send_admin_grant_alert(
+						'Drive grants have been failing for over 12 hours',
+						$message,
+						$row,
+						'transient_' . $row['account_id'],
+						false
+					);
+				}
+				break;
+
+			default:
+				$this->record_capped_error( $row, $message );
+				break;
+		}
+
+		return $class;
+	}
+
+	/**
+	 * Blank a rejected address in the order item's checkout recipients
+	 * (_wgdp_recipients, a positional array), so later order status changes that
+	 * re-run provisioning from checkout data don't recreate it.
+	 */
+	private function forget_checkout_recipient( $order_item_id, $email ) {
+		// Read-modify-write of the whole array: serialize per order item so two
+		// recipients rejected at the same time can't restore each other's entry.
+		$this->with_order_item_lock( $order_item_id, function () use ( $order_item_id, $email ) {
+			$this->forget_checkout_recipient_unlocked( $order_item_id, $email );
+		} );
+	}
+
+	private function forget_checkout_recipient_unlocked( $order_item_id, $email ) {
+		$item = WC_Order_Factory::get_order_item( $order_item_id );
+		if ( ! $item ) {
+			return;
+		}
+		$recipients = json_decode( (string) $item->get_meta( '_wgdp_recipients' ), true );
+		if ( ! is_array( $recipients ) ) {
+			return;
+		}
+		$changed = false;
+		foreach ( $recipients as $i => $recipient ) {
+			if ( self::normalize_email( (string) $recipient ) === self::normalize_email( $email ) ) {
+				$recipients[ $i ] = '';
+				$changed          = true;
+			}
+		}
+		if ( $changed ) {
+			$item->update_meta_data( '_wgdp_recipients', wp_json_encode( $recipients ) );
+			$item->save();
+		}
+	}
+
+	/**
+	 * mark_error() plus a one-time admin alert when the retry cap is reached.
+	 */
+	private function record_capped_error( $row, $message ) {
+		$this->mark_error( $row['id'], $message );
+		$fresh = $this->get( (int) $row['id'] );
+		if ( $fresh && 'error' === $fresh['grant_status'] && (int) $fresh['grant_retries'] >= self::MAX_GRANT_RETRIES ) {
+			WGDP_Notification_Email::send_admin_grant_alert(
+				sprintf( 'Drive grant gave up after %d attempts', self::MAX_GRANT_RETRIES ),
+				$message,
+				$fresh,
+				'exhausted_' . $fresh['id']
+			);
+		}
+	}
+
+	/**
+	 * Admin alert + order note for a grant that retrying cannot fix.
+	 */
+	private function alert_admin_permanent( $row, $message ) {
+		WGDP_Notification_Email::send_admin_grant_alert(
+			sprintf( 'Drive file %s cannot be shared', $row['cloud_asset_id'] ),
+			$message,
+			$row,
+			'permanent_' . $row['account_id'] . '_' . $row['cloud_asset_id']
+		);
+		$order = wc_get_order( $row['order_id'] );
+		if ( $order ) {
+			$order->add_order_note( sprintf(
+				'WGDP: Google Drive refused to share "%s" with %s and retrying will not help — %s The admin has been alerted; fix the cause, then use Retry Grant.',
+				self::get_product_name( $row ),
+				$row['recipient_email'],
+				$message
+			) );
+		}
+	}
+
+	/**
+	 * The recipient address isn't a Google account. Revoke the recipient's rows
+	 * that were never granted (no Drive permission exists for them), which frees
+	 * the slot, and email the order's billing address the self-service link.
+	 *
+	 * Runs under the recipient-group lock, and revokes each sibling under its own
+	 * entitlement lock (re-checked), so a concurrent claim/cron/grant can't race it.
+	 */
+	private function handle_invalid_recipient( $row, $message ) {
+		$this->last_invalid_recipient_outcome = '';
+		$email = (string) $row['recipient_email'];
+
+		$outcome = $this->with_recipient_group_lock( (int) $row['order_item_id'], $email, function () use ( $row, $email, $message ) {
+			$siblings = $this->get_siblings( (int) $row['order_item_id'], $email );
+			if ( empty( $siblings ) ) {
+				return 'none';
+			}
+
+			// If this address already holds a live grant on this item (only possible if
+			// Google refused just one file), revoking the rest would not free a slot and
+			// the self-service link would lead nowhere: escalate to the admin instead.
+			foreach ( $siblings as $sibling ) {
+				if ( 'granted' === $sibling['grant_status'] || 'revocation_error' === $sibling['grant_status'] ) {
+					return 'has_grant';
+				}
+			}
+
+			$revoked_any = false;
+			$lock_failed = false;
+			foreach ( $siblings as $sibling ) {
+				$done = $this->with_entitlement_lock( (int) $sibling['id'], function () use ( $sibling ) {
+					$current = $this->get( (int) $sibling['id'] );
+					if ( ! $current
+						|| in_array( $current['grant_status'], array( 'granted', 'revocation_error', 'revoked' ), true )
+						|| ! empty( $current['provider_permission_id'] ) ) {
+						return false;
+					}
+					return (bool) $this->mark_revoked( (int) $current['id'], self::REVOCATION_REASON_INVALID_RECIPIENT );
+				} );
+				if ( true === $done ) {
+					$revoked_any = true;
+				} elseif ( is_wp_error( $done ) ) {
+					$lock_failed = true;
+				}
+			}
+			if ( $revoked_any ) {
+				return 'revoked';
+			}
+			return $lock_failed ? 'retry' : 'none';
+		} );
+
+		if ( 'none' === $outcome ) {
+			// Nothing revokable (rows revoked meanwhile, or ones that still carry a
+			// permission ID). Don't escalate, but if this row is still live, record the
+			// failure against its retry budget so it can't loop forever unnoticed.
+			$this->last_invalid_recipient_outcome = 'none';
+			$current = $this->get( (int) $row['id'] );
+			if ( $current && 'revoked' !== $current['grant_status'] ) {
+				$this->record_capped_error( $current, $message );
+			}
+			return;
+		}
+
+		if ( is_wp_error( $outcome ) || 'retry' === $outcome ) {
+			// Lock contention: try again on the next cron run without spending budget.
+			$this->mark_error_transient( $row['id'], $message );
+			$this->last_invalid_recipient_outcome = 'retry';
+			return;
+		}
+
+		if ( 'has_grant' === $outcome ) {
+			$this->mark_error_final( $row['id'], $message );
+			$this->alert_admin_permanent( $row, $message );
+			$this->last_invalid_recipient_outcome = 'escalated';
+			return;
+		}
+
+		$current = $this->get( (int) $row['id'] );
+		if ( $current && 'revoked' !== $current['grant_status'] ) {
+			// The failing row itself was skipped (it carries a permission ID).
+			$this->record_capped_error( $current, $message );
+		}
+
+		delete_transient( 'wgdp_permission_counts' );
+		$this->forget_checkout_recipient( (int) $row['order_item_id'], $email );
+
+		$order = wc_get_order( $row['order_id'] );
+		$sent  = $order ? WGDP_Self_Service::instance()->send_invalid_recipient_link( $order, $row ) : 'not_sent';
+		$this->last_invalid_recipient_outcome = $sent;
+
+		if ( $order ) {
+			$tail = array(
+				'sent'         => ' and the customer was emailed a link to provide a Google account.',
+				'already_sent' => '; the customer was already emailed a link to provide a Google account within the last hour.',
+				'not_sent'     => '. The self-service email could not be sent — ask the customer for a Google account and use Assign Email.',
+			);
+			$order->add_order_note( sprintf(
+				'WGDP: %s is not a Google account, so Google Drive cannot share "%s" with it. The pending access for that address was cancelled%s',
+				$email,
+				self::get_product_name( $row ),
+				$tail[ $sent ] ?? $tail['not_sent']
+			) );
+		}
 	}
 
 	/**
@@ -1111,7 +1471,40 @@ class WGDP_Entitlements {
 				return true;
 			}
 
-			return WGDP_Google_Drive::instance()->delete_permission(
+			// Drive reuses an existing permission when the recipient already had
+			// access (e.g. staff testing a purchase with an editor account), so this
+			// ID may be a share the store made by hand. Only remove read-only shares,
+			// which is all this plugin ever creates.
+			$drive    = WGDP_Google_Drive::instance();
+			$existing = $drive->get_permission( $row['cloud_asset_id'], $row['provider_permission_id'], $row['account_id'] );
+			if ( is_wp_error( $existing ) ) {
+				if ( 'wgdp_permission_not_found' === $existing->get_error_code() ) {
+					return true; // Already gone.
+				}
+				return $existing; // Can't confirm the role; retry later rather than guess.
+			}
+			if ( 'reader' !== ( $existing['role'] ?? '' ) ) {
+				$order = wc_get_order( $row['order_id'] ?? 0 );
+				if ( $order ) {
+					$order->add_order_note( sprintf(
+						'WGDP: Left %s\'s existing "%s" access to Drive file %s in place while revoking entitlement #%d — it is not a plugin-created read-only share. Remove it in Google Drive if intended.',
+						$row['recipient_email'] ?? '',
+						$existing['role'] ?? 'unknown',
+						$row['cloud_asset_id'],
+						(int) $row['id']
+					) );
+				}
+				error_log( sprintf(
+					'WGDP: Not removing Drive permission %s on %s for entitlement #%d: role is "%s", not a plugin-created reader share.',
+					$row['provider_permission_id'],
+					$row['cloud_asset_id'],
+					(int) $row['id'],
+					$existing['role'] ?? 'unknown'
+				) );
+				return true;
+			}
+
+			return $drive->delete_permission(
 				$row['cloud_asset_id'],
 				$row['provider_permission_id'],
 				$row['account_id']
@@ -1549,6 +1942,23 @@ class WGDP_Entitlements {
 		} ) );
 		$account_id     = $args['account_id'];
 		$reuse_revoked  = $args['reuse_revoked'] ?? true;
+
+		// Automatic provisioning from checkout data must never bring back an address
+		// Google rejected as not a Google account (the customer was asked for another
+		// one). An explicit re-submission (self-service/admin) doesn't pass this flag.
+		if ( ! empty( $args['skip_invalid_recipient'] ) ) {
+			global $wpdb;
+			$table   = $this->table();
+			$blocked = $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				"SELECT 1 FROM {$table} WHERE order_item_id = %d AND recipient_email = %s AND grant_status = 'revoked' AND revocation_reason = %s LIMIT 1",
+				$order_item_id,
+				$email,
+				self::REVOCATION_REASON_INVALID_RECIPIENT
+			) );
+			if ( $blocked ) {
+				return array( 'already_exists' => true, 'skipped_invalid_recipient' => true );
+			}
+		}
 
 		if ( empty( $resources ) ) {
 			return new WP_Error( 'create_failed', 'No Drive resources were provided.' );

@@ -216,7 +216,7 @@ class WGDP_Google_Drive {
 
 		if ( $code < 200 || $code >= 300 ) {
 			$msg = $body['error']['message'] ?? 'HTTP ' . $code;
-			return new WP_Error( 'wgdp_permission_error', $msg, array( 'status' => $code ) );
+			return new WP_Error( 'wgdp_permission_error', $msg, array( 'status' => $code, 'reason' => self::error_reason( $body ) ) );
 		}
 
 		if ( empty( $body['id'] ) ) {
@@ -247,7 +247,7 @@ class WGDP_Google_Drive {
 		if ( $code !== 204 && $code !== 200 ) {
 			$body = json_decode( wp_remote_retrieve_body( $response ), true );
 			$msg  = $body['error']['message'] ?? 'HTTP ' . $code;
-			return new WP_Error( 'wgdp_delete_perm_error', $msg, array( 'status' => $code ) );
+			return new WP_Error( 'wgdp_delete_perm_error', $msg, array( 'status' => $code, 'reason' => self::error_reason( $body ) ) );
 		}
 
 		return true;
@@ -281,10 +281,90 @@ class WGDP_Google_Drive {
 
 		if ( $code !== 200 ) {
 			$msg = $body['error']['message'] ?? 'HTTP ' . $code;
-			return new WP_Error( 'wgdp_get_perm_error', $msg, array( 'status' => $code ) );
+			return new WP_Error( 'wgdp_get_perm_error', $msg, array( 'status' => $code, 'reason' => self::error_reason( $body ) ) );
 		}
 
 		return $body;
+	}
+
+	/**
+	 * Drive's machine-readable error reason (error.errors[0].reason), or ''.
+	 */
+	private static function error_reason( $body ) {
+		if ( ! is_array( $body ) ) {
+			return '';
+		}
+		return (string) ( $body['error']['errors'][0]['reason'] ?? ( $body['error']['status'] ?? '' ) );
+	}
+
+	/**
+	 * Classify a grant error so callers can decide whether retrying can help.
+	 *
+	 * - 'invalid_recipient': the address has no Google account (Drive refuses to
+	 *   share without sending its own invitation email). Retrying never helps;
+	 *   the customer has to provide a Google account.
+	 * - 'permanent': the app can never share this asset as configured, e.g. a
+	 *   folder whose files weren't opened through the app (drive.file scope).
+	 *   Needs an admin to fix the product's Drive resources.
+	 * - 'transient': rate limits, Google-side errors, network failures, account
+	 *   connectivity and lock contention. Worth retrying indefinitely.
+	 * - 'other': anything else; retried with a cap.
+	 *
+	 * @param WP_Error|mixed $error
+	 * @return string
+	 */
+	public static function classify_error( $error ) {
+		if ( ! is_wp_error( $error ) ) {
+			return 'other';
+		}
+
+		$data   = $error->get_error_data();
+		$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
+		$reason = is_array( $data ) && isset( $data['reason'] ) ? (string) $data['reason'] : '';
+		$msg    = strtolower( $error->get_error_message() );
+		$code   = $error->get_error_code();
+
+		// invalidSharingRequest is a catch-all (policy refusals, "notification email
+		// was not delivered" after the permission WAS created, ...). Only Google's
+		// "no Google account" wording means the recipient address itself is the
+		// problem; anything else under that reason is left to the capped retries.
+		if ( 'cannotShareTeamDriveWithNonGoogleAccounts' === $reason
+			|| ( 400 === $status && false !== strpos( $msg, 'no google account' ) ) ) {
+			return 'invalid_recipient';
+		}
+
+		if ( in_array( $reason, array( 'appNotAuthorizedToChild', 'appNotAuthorizedToFile', 'insufficientFilePermissions' ), true )
+			|| false !== strpos( $msg, 'has not granted the app' ) ) {
+			return 'permanent';
+		}
+
+		$transient_reasons = array( 'rateLimitExceeded', 'userRateLimitExceeded', 'sharingRateLimitExceeded', 'dailyLimitExceeded', 'backendError', 'internalError' );
+		if ( 429 === $status || $status >= 500 || in_array( $reason, $transient_reasons, true ) ) {
+			return 'transient';
+		}
+
+		// Token-refresh failures, missing credentials and undecryptable account data
+		// fall through to 'other' (capped): only refresh errors mentioning
+		// expired/revoked flag the account for cron to skip, so treating the rest as
+		// transient would POST to Google's token endpoint every run, forever.
+		// A disconnected account is skipped by cron, so it can't hammer anything.
+		$transient_codes = array(
+			'http_request_failed',
+			'wgdp_refresh_race',
+			'wgdp_lock_failed',
+			'wgdp_permission_lock_failed',
+			'wgdp_entitlement_lock_failed',
+			'wgdp_assignment_lock_failed',
+			'wgdp_otp_group_lock_failed',
+			'wgdp_not_connected',
+			'wgdp_no_connected_account',
+			'wgdp_no_account',
+		);
+		if ( in_array( $code, $transient_codes, true ) ) {
+			return 'transient';
+		}
+
+		return 'other';
 	}
 
 	/**

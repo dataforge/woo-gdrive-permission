@@ -193,7 +193,7 @@ class WGDP_Admin {
 					continue;
 				}
 				// grant_drive_access_for_entitlement() already locks the entitlement
-				// itself, but mark_error() below did not — wrap the whole row in the
+				// itself, but record_grant_failure() below did not — wrap the whole row in the
 				// order-item lock so a concurrent claim-page submission for this order
 				// item can't race the error write.
 				$ent->with_order_item_lock( (int) $peek['order_item_id'], function () use ( $ent, $id, &$count, &$errors, &$skipped_stale ) {
@@ -213,9 +213,10 @@ class WGDP_Admin {
 						$skipped_stale++;
 						return;
 					}
+					$ent->reset_grant_retries( $id );
 					$result = WGDP_Claim_Page::grant_drive_access_for_entitlement( $row, false );
 					if ( is_wp_error( $result ) ) {
-						$ent->mark_error( $id, $result->get_error_message() );
+						$ent->record_grant_failure( $row, $result );
 						$errors++;
 					} elseif ( null !== $result ) {
 						$count++;
@@ -1431,10 +1432,12 @@ class WGDP_Admin {
 			$last_error    = '';
 
 			foreach ( $to_retry as $r ) {
+				$ent->reset_grant_retries( (int) $r['id'] );
 				$grant_result = WGDP_Claim_Page::grant_drive_access_for_entitlement( $r, true );
 				if ( is_wp_error( $grant_result ) ) {
-					$ent->mark_error( $r['id'], $grant_result->get_error_message() );
-					$last_error = $grant_result->get_error_message();
+					if ( 'revoked' !== $ent->record_grant_failure( $r, $grant_result ) ) {
+						$last_error = $grant_result->get_error_message();
+					}
 				} elseif ( null !== $grant_result ) {
 					$granted_count++;
 				}
@@ -1569,8 +1572,9 @@ class WGDP_Admin {
 			}
 			$result  = WGDP_Claim_Page::grant_drive_access_for_entitlement( $new_row, true );
 			if ( is_wp_error( $result ) ) {
-				$ent->mark_error( $new_id, $result->get_error_message() );
-				$last_error = $result->get_error_message();
+				if ( 'revoked' !== $ent->record_grant_failure( $new_row, $result ) ) {
+					$last_error = $result->get_error_message();
+				}
 			} elseif ( null !== $result ) {
 				$granted_count++;
 			}
