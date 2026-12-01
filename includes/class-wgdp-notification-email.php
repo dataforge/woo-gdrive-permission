@@ -69,12 +69,22 @@ class WGDP_Notification_Email {
 	 * order still missing one, prompted by the product's digital release
 	 * (min_sales_qty threshold met, or manual release).
 	 */
-	public static function send_provide_email_reminder( $email, $order_id, $product_name, $url ) {
+	public static function send_provide_email_reminder( $email, $order_id, $product_name, $url, $context = 'release' ) {
 		$site_name = get_bloginfo( 'name' );
-		$subject   = sprintf( '%s is ready — tell us where to send your digital access', $product_name );
 
-		$content = '<h2 style="color:#333;margin:0 0 16px;">Your Video Is Ready!</h2>'
-			. '<p style="color:#555;font-size:15px;line-height:1.6;"><strong>' . esc_html( $product_name ) . '</strong> has reached its release goal and digital access is now available.</p>'
+		if ( 'preorder_charged' === $context ) {
+			// Sent when a conditional preorder campaign succeeds and the order is charged.
+			// The product may still be behind its own release gate, so don't claim it's ready.
+			$subject = sprintf( 'Your preorder for %s is confirmed — tell us where to send your digital access', $product_name );
+			$lead    = '<h2 style="color:#333;margin:0 0 16px;">Your Preorder Is Confirmed!</h2>'
+				. '<p style="color:#555;font-size:15px;line-height:1.6;">The preorder campaign for <strong>' . esc_html( $product_name ) . '</strong> reached its goal and your order has been charged.</p>';
+		} else {
+			$subject = sprintf( '%s is ready — tell us where to send your digital access', $product_name );
+			$lead    = '<h2 style="color:#333;margin:0 0 16px;">Your Video Is Ready!</h2>'
+				. '<p style="color:#555;font-size:15px;line-height:1.6;"><strong>' . esc_html( $product_name ) . '</strong> has reached its release goal and digital access is now available.</p>';
+		}
+
+		$content = $lead
 			. '<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">'
 			. '<tr><td style="padding:8px 12px;color:#888;white-space:nowrap;vertical-align:top;">Order</td>'
 			. '<td style="padding:8px 12px;color:#333;font-weight:600;">#' . esc_html( $order_id ) . '</td></tr>'

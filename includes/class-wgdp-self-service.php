@@ -535,6 +535,74 @@ class WGDP_Self_Service {
 	}
 
 	/**
+	 * Email the self-service link after a conditional preorder campaign charge.
+	 *
+	 * The recovery link normally rides on WooCommerce's processing/completed
+	 * customer emails, but WooCommerce sends no customer email for a
+	 * wcpr-* -> processing transition. Without this, a preorder customer who left
+	 * the (optional) recipient field blank at checkout is never told where to
+	 * claim access. Only fires for genuinely empty slots: recipients entered at
+	 * checkout were just sent their own verification emails.
+	 *
+	 * @param WC_Order $order Charged preorder order.
+	 * @return bool True if the email was sent.
+	 */
+	public function send_preorder_charged_link( $order ) {
+		if ( ! $order instanceof WC_Order || $order->get_meta( '_wgdp_preorder_link_sent_at' ) ) {
+			return false;
+		}
+
+		// Products whose release reminder (same self-service link) already went out
+		// for this order, e.g. because this very charge opened the release gate.
+		$reminded = json_decode( (string) $order->get_meta( '_wgdp_release_reminder_sent_products' ), true );
+		$reminded = is_array( $reminded ) ? array_map( 'intval', $reminded ) : array();
+
+		$names = array();
+		foreach ( $this->get_unassigned_items( $order ) as $ua ) {
+			$empty_slots = (int) $ua['slots_remaining'] - count( $ua['pending_emails'] );
+
+			// Recipients typed at checkout but not provisioned (Drive disconnected, lock
+			// contention) are an admin problem, already flagged by order notes and the
+			// admin alert; don't tell the customer we have no Google account on file.
+			$checkout_recipients = json_decode( (string) $ua['item']->get_meta( '_wgdp_recipients' ), true );
+			$checkout_count      = is_array( $checkout_recipients ) ? count( array_filter( $checkout_recipients ) ) : 0;
+			if ( $checkout_count >= (int) $ua['quantity'] ) {
+				continue;
+			}
+
+			if ( $empty_slots > 0 && ! in_array( (int) $ua['product_id'], $reminded, true ) ) {
+				$names[] = $ua['product_name'];
+			}
+		}
+		if ( empty( $names ) ) {
+			return false;
+		}
+
+		$email = $order->get_billing_email();
+		if ( ! is_email( $email ) ) {
+			return false;
+		}
+
+		$result = WGDP_Notification_Email::send_provide_email_reminder(
+			$email,
+			$order->get_id(),
+			implode( ', ', array_unique( $names ) ),
+			$this->build_self_service_url( $order ),
+			'preorder_charged'
+		);
+
+		if ( is_wp_error( $result ) ) {
+			$order->add_order_note( 'WGDP: Preorder charged, but the self-service link email failed — ' . $result->get_error_message() );
+			return false;
+		}
+
+		$order->update_meta_data( '_wgdp_preorder_link_sent_at', time() );
+		$order->save();
+		$order->add_order_note( sprintf( 'WGDP: Preorder charged — emailed the self-service link to %s to collect a Google account.', $email ) );
+		return true;
+	}
+
+	/**
 	 * Filter the_content to display the self-service form on the plugin page.
 	 */
 	public function filter_page_content( $content ) {

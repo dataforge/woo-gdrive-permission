@@ -37,10 +37,14 @@ class WGDP_Order_Handler {
 
 		// Optional integration with Woo Conditional Preorders.
 		add_action( 'wcpr_order_charge_succeeded', array( $this, 'handle_preorder_charge_succeeded' ), 10, 2 );
+		add_action( 'wcpr_order_charge_status_repaired', array( $this, 'handle_preorder_charge_status_repaired' ), 10, 2 );
 		add_action( 'wcpr_reservation_cancelled_campaign_failed', array( $this, 'handle_preorder_reservation_cancelled' ), 20, 2 );
 		add_action( 'wcpr_reservation_cancelled_admin', array( $this, 'handle_preorder_reservation_cancelled' ), 20, 2 );
 		add_action( 'wcpr_reservation_cancelled_customer', array( $this, 'handle_preorder_reservation_cancelled' ), 20, 2 );
 		add_action( 'woocommerce_order_status_wcpr-cancelled', array( $this, 'handle_preorder_terminal_status' ), 20, 2 );
+		// WCPR >= 1.0.3 uses "wcpr-camp-failed" ("wcpr-campaign-failed" overflowed the
+		// 20-char status column and was stored truncated). Keep the old slug for older WCPR.
+		add_action( 'woocommerce_order_status_wcpr-camp-failed', array( $this, 'handle_preorder_terminal_status' ), 20, 2 );
 		add_action( 'woocommerce_order_status_wcpr-campaign-failed', array( $this, 'handle_preorder_terminal_status' ), 20, 2 );
 
 		// Admin meta box.
@@ -475,8 +479,116 @@ class WGDP_Order_Handler {
 			return;
 		}
 
-		$this->create_entitlements( $order->get_id(), 'on_payment' );
-		$this->update_sales_counter( $order->get_id(), 'on_payment' );
+		// The preorder plugin dispatches this hook once per order, so isolate each step:
+		// a Drive API error while granting must not also skip the sales counter,
+		// completion or the link email.
+		$steps = array(
+			'grant access'   => function () use ( $order ) {
+				$this->create_entitlements( $order->get_id(), 'on_payment' );
+			},
+			'sales counter'  => function () use ( $order ) {
+				$this->update_sales_counter( $order->get_id(), 'on_payment' );
+			},
+			'auto-complete'  => function () use ( $order ) {
+				$this->maybe_complete_charged_digital_preorder( $order );
+			},
+			'link email'     => function () use ( $order ) {
+				// A completed order already got WooCommerce's completed email, which
+				// carries the self-service link; a processing one got no email at all.
+				// Fresh read: an earlier step may have completed the order.
+				$fresh = wc_get_order( $order->get_id() );
+				if ( $fresh && $fresh->has_status( 'processing' ) ) {
+					WGDP_Self_Service::instance()->send_preorder_charged_link( $fresh );
+				}
+			},
+		);
+
+		foreach ( $steps as $label => $step ) {
+			try {
+				$step();
+			} catch ( \Throwable $e ) {
+				$order->add_order_note( sprintf(
+					'WGDP: Preorder charge follow-up step "%s" failed — %s. Retry from the Access Manager if access is missing.',
+					$label,
+					$e->getMessage()
+				) );
+			}
+		}
+	}
+
+	/**
+	 * A charged preorder stuck in a pre-charge status was restored to processing.
+	 *
+	 * The preorder plugin dispatches wcpr_order_charge_succeeded only once, so the
+	 * status follow-ups (auto-complete, link email) are redone here. Grants and the
+	 * sales counter already ran on the original success / the processing hook.
+	 */
+	public function handle_preorder_charge_status_repaired( $order, $product_id = 0 ) {
+		if ( ! $order instanceof WC_Order || ! $this->is_preorder_order( $order ) || ! $this->preorder_charge_succeeded( $order ) ) {
+			return;
+		}
+		try {
+			$this->maybe_complete_charged_digital_preorder( $order );
+			$fresh = wc_get_order( $order->get_id() );
+			if ( $fresh && $fresh->has_status( 'processing' ) ) {
+				WGDP_Self_Service::instance()->send_preorder_charged_link( $fresh );
+			}
+		} catch ( \Throwable $e ) {
+			$order->add_order_note( 'WGDP: Follow-up after preorder status repair failed — ' . $e->getMessage() );
+		}
+	}
+
+	/**
+	 * Move a charged, digital-only preorder to "completed", as payment_complete() would.
+	 *
+	 * A normal paid order whose items all report "doesn't need processing" (see
+	 * item_needs_processing()) goes straight to completed. Conditional Preorders
+	 * instead hard-sets "processing" after the campaign charge, and WooCommerce's
+	 * cached needs_processing() still holds the answer computed while the order
+	 * was a deferred reservation. Without this, digital-only orders for products
+	 * whose entitlement trigger is on_completion would sit in processing forever:
+	 * their grants are never created, so maybe_auto_complete_order() never fires.
+	 *
+	 * Re-reads the order: earlier steps in the same hook (e.g. the sales counter
+	 * opening a release gate, which auto-completes orders) may already have
+	 * changed it, and completing a stale "processing" copy would fire the
+	 * processing->completed transition (and its email) a second time.
+	 */
+	private function maybe_complete_charged_digital_preorder( WC_Order $order ) {
+		$order = wc_get_order( $order->get_id() );
+		if ( ! $order || ! $order->has_status( 'processing' ) ) {
+			return;
+		}
+
+		$line_items = $order->get_items( 'line_item' );
+		if ( empty( $line_items ) ) {
+			return;
+		}
+
+		// Recompute instead of $order->needs_processing(): that value is object-cached
+		// from reservation time, when item_needs_processing() deferred this order.
+		foreach ( $line_items as $item ) {
+			$product = $item->get_product();
+			if ( ! $product ) {
+				return;
+			}
+			$virtual_downloadable = $product->is_downloadable() && $product->is_virtual();
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core WooCommerce filter.
+			if ( apply_filters( 'woocommerce_order_item_needs_processing', ! $virtual_downloadable, $product, $order->get_id() ) ) {
+				return;
+			}
+		}
+
+		// Respect anything that customises the post-payment status, as payment_complete() does.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core WooCommerce filter.
+		$target = apply_filters( 'woocommerce_payment_complete_order_status', 'completed', $order->get_id(), $order );
+		if ( 'completed' !== $target ) {
+			return;
+		}
+
+		wp_cache_delete( 'order-needs-processing-' . $order->get_id(), 'orders' );
+		$order->set_status( 'completed', 'WGDP: Digital-only preorder charged — marking completed so Drive access can be delivered.' );
+		$order->save();
 	}
 
 	/**
