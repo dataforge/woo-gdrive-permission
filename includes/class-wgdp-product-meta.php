@@ -113,6 +113,10 @@ class WGDP_Product_Meta {
 		$paid_qty      = (int) get_post_meta( $product_id, '_wgdp_paid_qty_total', true );
 		$is_released   = '1' === get_post_meta( $product_id, '_wgdp_is_released', true );
 		$released_at   = get_post_meta( $product_id, '_wgdp_released_at', true );
+		// On a conditional-preorder product the campaign goal already gates charging
+		// (and therefore access), so don't offer a second, competing sales threshold.
+		// Keep showing it if it's already selected, so saving doesn't silently change it.
+		$hide_min_sales = WGDP_Preorder_Integration::product_is_preorder( $product_id ) && 'min_sales_qty' !== $release_mode;
 		?>
 		<div id="wgdp_drive_data" class="panel woocommerce_options_panel">
 			<?php WGDP_Preorder_Integration::render_gdrive_panel_note( $product_id, $release_mode ); ?>
@@ -149,13 +153,25 @@ class WGDP_Product_Meta {
 						<option value="on_completion" <?php selected( $ent_trigger, 'on_completion' ); ?>><?php esc_html_e( 'On Completion', 'woo-gdrive-permission' ); ?></option>
 					</select>
 				</p>
+				<p class="form-field">
+					<label>&nbsp;</label>
+					<span class="description"><?php
+						echo '<strong>' . esc_html__( 'On Payment', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'access is set up as soon as the order is paid. Best for most digital products.', 'woo-gdrive-permission' ) . '<br>';
+						echo '<strong>' . esc_html__( 'On Completion', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'access waits until the order is marked Completed. Use it if you want to check or fulfil orders (e.g. ship a disc) before access goes out. Digital-only orders paid online are completed automatically; bank transfer, cheque and cash on delivery orders wait for you to complete them.', 'woo-gdrive-permission' );
+						if ( WGDP_Preorder_Integration::product_is_preorder( $product_id ) ) {
+							echo '<br>' . esc_html__( 'For this preorder campaign, "paid" means when the campaign charges the customer, not when they reserve.', 'woo-gdrive-permission' );
+						}
+					?></span>
+				</p>
 
 				<p class="form-field">
 					<label for="_wgdp_release_mode"><?php esc_html_e( 'Release Mode', 'woo-gdrive-permission' ); ?></label>
 					<select id="_wgdp_release_mode" name="_wgdp_release_mode" class="short">
 						<option value="immediate" <?php selected( $release_mode, 'immediate' ); ?>><?php esc_html_e( 'Immediate', 'woo-gdrive-permission' ); ?></option>
 						<option value="manual_release" <?php selected( $release_mode, 'manual_release' ); ?>><?php esc_html_e( 'Manual Release', 'woo-gdrive-permission' ); ?></option>
+						<?php if ( ! $hide_min_sales ) : ?>
 						<option value="min_sales_qty" <?php selected( $release_mode, 'min_sales_qty' ); ?>><?php esc_html_e( 'Min Sales Qty', 'woo-gdrive-permission' ); ?></option>
+						<?php endif; ?>
 					</select>
 				</p>
 				<p class="form-field">
@@ -163,9 +179,11 @@ class WGDP_Product_Meta {
 					<span class="description"><?php
 						echo '<strong>' . esc_html__( 'Immediate', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Drive access is granted as soon as the buyer verifies their email.', 'woo-gdrive-permission' ) . '<br>';
 						echo '<strong>' . esc_html__( 'Manual Release', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Drive access is held until you manually click "Release Digital Now". Useful for pre-orders or unreleased content.', 'woo-gdrive-permission' ) . '<br>';
-						echo '<strong>' . esc_html__( 'Min Sales Qty', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Buyers pay at checkout as usual; only their Drive access is held until total sales across all variations reach the threshold.', 'woo-gdrive-permission' );
-						if ( WGDP_Preorder_Integration::is_active() ) {
-							echo ' ' . esc_html__( 'To charge customers only if enough people commit, use the Conditional Preorder tab instead.', 'woo-gdrive-permission' );
+						if ( ! $hide_min_sales ) {
+							echo '<strong>' . esc_html__( 'Min Sales Qty', 'woo-gdrive-permission' ) . '</strong> &mdash; ' . esc_html__( 'Buyers pay at checkout as usual; only their Drive access is held until total sales across all variations reach the threshold.', 'woo-gdrive-permission' );
+							if ( WGDP_Preorder_Integration::is_active() ) {
+								echo ' ' . esc_html__( 'To charge customers only if enough people commit, use the Conditional Preorder tab instead.', 'woo-gdrive-permission' );
+							}
 						}
 					?></span>
 				</p>
@@ -484,7 +502,10 @@ class WGDP_Product_Meta {
 			. '</option>';
 		echo '<option value="immediate"' . selected( $var_release_mode, 'immediate', false ) . '>' . esc_html__( 'Immediate', 'woo-gdrive-permission' ) . '</option>';
 		echo '<option value="manual_release"' . selected( $var_release_mode, 'manual_release', false ) . '>' . esc_html__( 'Manual Release', 'woo-gdrive-permission' ) . '</option>';
-		echo '<option value="min_sales_qty"' . selected( $var_release_mode, 'min_sales_qty', false ) . '>' . esc_html__( 'Min Sales Qty', 'woo-gdrive-permission' ) . '</option>';
+		// Not offered on conditional-preorder products (the campaign goal gates access) unless already set.
+		if ( ! ( WGDP_Preorder_Integration::product_is_preorder( $product_id ) && 'min_sales_qty' !== $var_release_mode ) ) {
+			echo '<option value="min_sales_qty"' . selected( $var_release_mode, 'min_sales_qty', false ) . '>' . esc_html__( 'Min Sales Qty', 'woo-gdrive-permission' ) . '</option>';
+		}
 		echo '</select>';
 		echo '</p>';
 
