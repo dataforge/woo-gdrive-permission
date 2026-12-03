@@ -438,7 +438,7 @@ class WGDP_Admin {
 				</summary>
 				<ol style="margin-left:20px;">
 					<li>Edit any WooCommerce product and click the <strong>"GDrive"</strong> tab in the Product Data section.</li>
-					<li>Select which <strong>Google account</strong> owns the file, then click <strong>"Google Picker"</strong> to use Google's file picker or <strong>"Browse GDrive"</strong> to use the plugin fallback browser. You can also paste a Google Drive URL directly.</li>
+					<li>Select which <strong>Google account</strong> owns the file, then click <strong>"Google Picker"</strong> and choose the files with Google's file picker. (The plugin can only share files chosen there.)</li>
 					<li>For <strong>variable products</strong> (e.g. Digital vs DVD vs Blu-ray), you can set a different Drive resource on each variation.</li>
 					<li>Save the product. That's it!</li>
 				</ol>

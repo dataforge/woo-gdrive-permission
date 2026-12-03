@@ -24,9 +24,6 @@ class WGDP_Product_Meta {
 		add_action( 'woocommerce_save_product_variation', array( $this, 'save_variation_meta' ), 10, 2 );
 		add_action( 'woocommerce_save_product_variation', array( $this, 'reopen_stopped_variation_grants' ), 99, 1 );
 
-		// AJAX endpoints.
-		add_action( 'wp_ajax_wgdp_browse_drive_files', array( $this, 'ajax_browse_drive_files' ) );
-
 		// Enqueue assets.
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 	}
@@ -288,7 +285,7 @@ class WGDP_Product_Meta {
 								<a href="<?php echo esc_url( WGDP_Google_Drive::build_web_link( $res['id'], $res['type'] ?? '' ) ); ?>" target="_blank"><?php esc_html_e( 'View', 'woo-gdrive-permission' ); ?></a>
 								<?php if ( 'folder' === ( $res['type'] ?? '' ) || WGDP_Google_Drive::is_folder( $res['type'] ?? '' ) ) : ?>
 									<em class="wgdp-folder-warning" style="display:block;color:#996800;">
-										<?php esc_html_e( 'Folder: Google Drive will refuse to share it if it contains any file not added through "Browse GDrive" / "Google Picker" (this app can only share files it was given). Adding the individual files is more reliable.', 'woo-gdrive-permission' ); ?>
+										<?php esc_html_e( 'Folder: Google Drive will refuse to share it if it contains any file not added through "Google Picker" (this app can only share files it was given). Adding the individual files is more reliable.', 'woo-gdrive-permission' ); ?>
 									</em>
 								<?php endif; ?>
 								<?php if ( $is_retired ) : ?>
@@ -312,7 +309,6 @@ class WGDP_Product_Meta {
 			<p class="form-field">
 				<label>&nbsp;</label>
 				<span class="wgdp-drive-actions">
-					<button type="button" class="button wgdp-browse-drive"><?php esc_html_e( 'Browse GDrive', 'woo-gdrive-permission' ); ?></button>
 					<button type="button" class="button wgdp-google-picker-drive"><?php esc_html_e( 'Google Picker', 'woo-gdrive-permission' ); ?></button>
 				</span>
 			</p>
@@ -389,6 +385,9 @@ class WGDP_Product_Meta {
 					$account_id = self::get_account_for_item( $post_id, 0 );
 					if ( $account_id ) {
 						self::queue_backfill( $post_id, 0, array_values( $added_ids ), $account_id );
+					}
+					if ( empty( $old_active_ids ) ) {
+						self::schedule_files_added_notice( $post_id, 0 );
 					}
 				}
 
@@ -652,6 +651,9 @@ class WGDP_Product_Meta {
 					$account_id = self::get_account_for_item( $product_id, $variation_id );
 					if ( $account_id ) {
 						self::queue_backfill( $product_id, $variation_id, array_values( $added_ids ), $account_id );
+					}
+					if ( empty( $old_active_ids ) ) {
+						self::schedule_files_added_notice( $product_id, $variation_id );
 					}
 				}
 
@@ -1084,6 +1086,23 @@ class WGDP_Product_Meta {
 	}
 
 	/**
+	 * First files were added to a product/variation (it had none): ask buyers who never gave a Google
+	 * account (e.g. bought a DVD before its files were attached) for one, but only
+	 * once the item is released. Before that, the release reminder covers them.
+	 *
+	 * @param int $product_id   Product ID.
+	 * @param int $variation_id Variation ID (0 for the product).
+	 */
+	public static function schedule_files_added_notice( $product_id, $variation_id ) {
+		// Runs after the save finishes. Customers are only emailed if the item is
+		// already released then (see WGDP_Order_Handler::notify_on_files_added()).
+		$args = array( (int) $product_id, (int) $variation_id );
+		if ( ! wp_next_scheduled( 'wgdp_notify_files_added', $args ) ) {
+			wp_schedule_single_event( time() + 30, 'wgdp_notify_files_added', $args );
+		}
+	}
+
+	/**
 	 * Queue a backfill job for newly added resources.
 	 *
 	 * @param int    $product_id   The product ID.
@@ -1180,33 +1199,6 @@ class WGDP_Product_Meta {
 			$resources[] = $res;
 		}
 		return $resources;
-	}
-
-	/**
-	 * AJAX: List accessible Drive files for the product editor browser.
-	 */
-	public function ajax_browse_drive_files() {
-		check_ajax_referer( 'wgdp_admin_nonce', 'nonce' );
-
-		if ( ! current_user_can( 'manage_woocommerce' ) ) {
-			wp_send_json_error( 'Permission denied.' );
-		}
-
-		$account_id = isset( $_POST['account_id'] ) ? sanitize_text_field( wp_unslash( $_POST['account_id'] ) ) : '';
-		$search     = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : '';
-		$page_token = isset( $_POST['page_token'] ) ? sanitize_text_field( wp_unslash( $_POST['page_token'] ) ) : '';
-		$folder_id  = isset( $_POST['folder_id'] ) ? sanitize_text_field( wp_unslash( $_POST['folder_id'] ) ) : 'root';
-
-		if ( empty( $account_id ) || ! WGDP_Google_Auth::instance()->is_account_connected( $account_id ) ) {
-			wp_send_json_error( 'Please select a connected Google account.' );
-		}
-
-		$result = WGDP_Google_Drive::instance()->list_files( $account_id, $search, $page_token, $folder_id );
-		if ( is_wp_error( $result ) ) {
-			wp_send_json_error( $result->get_error_message() );
-		}
-
-		wp_send_json_success( $result );
 	}
 
 	/**

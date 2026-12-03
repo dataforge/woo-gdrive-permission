@@ -18,7 +18,7 @@ Per-recipient entitlement system with OTP verification for granting Google Drive
 - **Variable Product Support** — Assign different Drive resources to different variations (e.g., DVD vs Digital).
 - **Release Gates** — Control when digital content becomes available:
   - **Immediate** — Access granted on verification (default).
-  - **Minimum Sales Qty** — Access granted once a sales threshold is reached. Variations count toward it unless "Counts toward product threshold" is unticked, including variations without digital access (e.g. a DVD, so DVD and Blu-ray sales can unlock the digital version). DVD sales made before 3.4.169, or while the box was unticked, are not counted afterwards (a recalculation only rescans counted sales). A variation counts as "without digital access" only when its "Includes Digital Access" box is unticked.
+  - **Minimum Sales Qty** — Access granted once a sales threshold is reached. Variations count toward it unless "Counts toward product threshold" is unticked, including variations that give no digital access, or whose Drive files are not attached yet (so DVD and Blu-ray sales can unlock the digital version). Such sales made before 3.4.169/3.4.170, or while the box was unticked, are not counted afterwards (a recalculation only rescans counted sales). Digital access is set up when the buyer gives a Google email (at checkout, or from the link in their order email). A buyer who bought before the option had Drive files was not asked at checkout. When files are added to it, those buyers are emailed a link to give their Google account, but only once the item is released: while a sales goal isn't met nothing is sent, and the release email asks them when it is. They can also use the link in their order emails, or an admin can add it on the order.
   - **Manual Release** — Admin releases content manually.
 - **Automatic Refund Handling** — Revokes Google Drive permissions when orders are refunded or cancelled. Partial refunds revoke excess entitlements.
 - **Auto-Retry** — Failed Drive grants are retried automatically every 20 minutes.
@@ -52,7 +52,7 @@ Per-recipient entitlement system with OTP verification for granting Google Drive
 1. Edit a WooCommerce product (simple or variable).
 2. In the product data panel, find the **GDrive Permission** tab.
 3. Select a connected Google account.
-4. Browse and select a Drive file or folder to grant access to.
+4. Click "Google Picker" and choose the Drive files (or folder) to grant access to. The plugin can only share files chosen there.
 5. Choose a release mode (Immediate, Minimum Sales, or Manual).
 
 ## Customer Flow

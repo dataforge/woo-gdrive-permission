@@ -78,6 +78,11 @@ class WGDP_Notification_Email {
 			$subject = sprintf( 'Your preorder for %s is confirmed — tell us where to send your digital access', $product_name );
 			$lead    = '<h2 style="color:#333;margin:0 0 16px;">Your Preorder Is Confirmed!</h2>'
 				. '<p style="color:#555;font-size:15px;line-height:1.6;">The preorder campaign for <strong>' . esc_html( $product_name ) . '</strong> reached its goal and your order has been charged.</p>';
+		} elseif ( 'files_added' === $context ) {
+			// Files were attached after this customer bought (e.g. a DVD that includes the digital version).
+			$subject = sprintf( '%s is ready — tell us where to send your digital access', $product_name );
+			$lead    = '<h2 style="color:#333;margin:0 0 16px;">Your Video Is Ready!</h2>'
+				. '<p style="color:#555;font-size:15px;line-height:1.6;">The digital version of <strong>' . esc_html( $product_name ) . '</strong> is now available.</p>';
 		} else {
 			$subject = sprintf( '%s is ready — tell us where to send your digital access', $product_name );
 			$lead    = '<h2 style="color:#333;margin:0 0 16px;">Your Video Is Ready!</h2>'
@@ -362,7 +367,7 @@ class WGDP_Notification_Email {
 			. ( $retries_stopped
 				? ''
 				: '<p style="color:#555;font-size:15px;line-height:1.6;">Automatic retries are continuing; this is usually a Google-side outage or rate limit, or a network problem on this server. If it persists, check the Google account connection in the plugin settings.</p>' )
-			. ( ! $retries_stopped ? '' : '<p style="color:#555;font-size:15px;line-height:1.6;">Automatic retries have stopped for this grant. A common cause is a shared <strong>folder</strong> containing files that were not added through "Browse GDrive" / "Google Picker" — this app can only share files it was given access to. Prefer adding individual files to the product. Saving the product restarts automatic retries for its waiting customers, or use <strong>Retry Grant</strong> in the Access Manager.</p>' )
+			. ( ! $retries_stopped ? '' : '<p style="color:#555;font-size:15px;line-height:1.6;">Automatic retries have stopped for this grant. A common cause is a shared <strong>folder</strong> containing files that were not added through "Google Picker" — this app can only share files it was given access to. Prefer adding individual files to the product. Saving the product restarts automatic retries for its waiting customers, or use <strong>Retry Grant</strong> in the Access Manager.</p>' )
 			. '<div style="text-align:center;margin:24px 0;">'
 			. '<a href="' . esc_url( $manager_url ) . '" style="display:inline-block;background:#b32d2e;color:#fff;text-decoration:none;padding:12px 32px;border-radius:4px;font-size:16px;font-weight:600;">Open Access Manager</a>'
 			. '</div>'

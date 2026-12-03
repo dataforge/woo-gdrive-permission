@@ -34,6 +34,8 @@ class WGDP_Order_Handler {
 		// Remind customers still missing a recipient once the release gate opens.
 		add_action( 'wgdp_product_released', array( $this, 'notify_unassigned_recipients_on_release' ) );
 		add_action( 'wgdp_variation_released', array( $this, 'notify_unassigned_recipients_on_variation_release' ), 10, 2 );
+		add_action( 'wgdp_notify_files_added', array( $this, 'notify_on_files_added' ), 10, 2 );
+		add_action( 'wgdp_retry_release_notify', array( $this, 'notify_on_release_or_retry' ), 10, 2 );
 
 		// Optional integration with Woo Conditional Preorders.
 		add_action( 'wcpr_order_charge_succeeded', array( $this, 'handle_preorder_charge_succeeded' ), 10, 2 );
@@ -2034,7 +2036,25 @@ class WGDP_Order_Handler {
 	 * @param int $product_id Released product ID.
 	 */
 	public function notify_unassigned_recipients_on_release( $product_id ) {
-		$this->notify_unassigned_recipients_for_product( $product_id );
+		$this->notify_on_release_or_retry( $product_id, 0 );
+	}
+
+	/**
+	 * Send the release reminder; if another reminder run for this product holds
+	 * the lock, try again in a minute instead of dropping it.
+	 *
+	 * @param int $product_id   Product ID.
+	 * @param int $variation_id Released variation ID, or 0 for the product.
+	 */
+	public function notify_on_release_or_retry( $product_id, $variation_id = 0 ) {
+		$product_id   = (int) $product_id;
+		$variation_id = (int) $variation_id;
+		if ( ! get_post( $product_id ) ) {
+			return;
+		}
+		if ( true !== $this->notify_unassigned_recipients_for_product( $product_id, $variation_id ) ) {
+			wp_schedule_single_event( time() + 60, 'wgdp_retry_release_notify', array( $product_id, $variation_id ) );
+		}
 	}
 
 	/**
@@ -2046,7 +2066,31 @@ class WGDP_Order_Handler {
 	 * @param int $variation_id Released variation ID.
 	 */
 	public function notify_unassigned_recipients_on_variation_release( $product_id, $variation_id ) {
-		$this->notify_unassigned_recipients_for_product( $product_id, $variation_id );
+		$this->notify_on_release_or_retry( $product_id, $variation_id );
+	}
+
+	/**
+	 * Files were added to a product or variation (scheduled by
+	 * WGDP_Product_Meta::schedule_files_added_notice()). If the item is released,
+	 * email buyers who still have no Google account on file. Not released yet:
+	 * nothing is sent; the release reminder emails them when the goal is met.
+	 *
+	 * @param int $product_id   Product ID.
+	 * @param int $variation_id Variation ID (0 for the product).
+	 */
+	public function notify_on_files_added( $product_id, $variation_id = 0 ) {
+		$product_id   = (int) $product_id;
+		$variation_id = (int) $variation_id;
+		if ( ! get_post( $product_id ) || ! WGDP_Release_Gate::is_item_released( $product_id, $variation_id ) ) {
+			return;
+		}
+		// Own dedupe key per variation, so an order already reminded at release
+		// (for another option) still hears about this option's new files.
+		$done = $this->notify_unassigned_recipients_for_product( $product_id, $variation_id, $variation_id ? 'files:' . $variation_id : 'files:' . $product_id );
+		if ( true !== $done ) {
+			// A release reminder for this product held the lock: try again shortly.
+			wp_schedule_single_event( time() + 60, 'wgdp_notify_files_added', array( $product_id, $variation_id ) );
+		}
 	}
 
 	/**
@@ -2056,8 +2100,9 @@ class WGDP_Order_Handler {
 	 * @param int $product_id   Product ID.
 	 * @param int $variation_id Optional variation ID to narrow to.
 	 */
-	private function notify_unassigned_recipients_for_product( $product_id, $variation_id = 0 ) {
-		WGDP_DB::with_named_lock( 'wgdp_release_notify_' . $product_id, 10, function () use ( $product_id, $variation_id ) {
+	private function notify_unassigned_recipients_for_product( $product_id, $variation_id = 0, $dedupe_key = null ) {
+		$dedupe_key = null === $dedupe_key ? (int) $product_id : (string) $dedupe_key;
+		return WGDP_DB::with_named_lock( 'wgdp_release_notify_' . $product_id, 10, function () use ( $product_id, $variation_id, $dedupe_key ) {
 			$ent          = WGDP_Entitlements::instance();
 			$product_name = get_the_title( $product_id );
 			$page         = 1;
@@ -2072,6 +2117,12 @@ class WGDP_Order_Handler {
 
 				foreach ( $result['items'] as $row ) {
 					if ( $variation_id && (int) $row['variation_id'] !== (int) $variation_id ) {
+						continue;
+					}
+
+					// A product-wide release or files added at product level reach every
+					// variation: one still behind its own unmet gate is not told yet.
+					if ( ! WGDP_Release_Gate::is_item_released( (int) $row['product_id'], (int) $row['variation_id'] ) ) {
 						continue;
 					}
 
@@ -2098,7 +2149,21 @@ class WGDP_Order_Handler {
 					if ( ! is_array( $reminded_products ) ) {
 						$reminded_products = array();
 					}
-					if ( in_array( (int) $product_id, array_map( 'intval', $reminded_products ), true ) ) {
+					$reminded_keys = array_map( 'strval', $reminded_products );
+					if ( in_array( (string) $dedupe_key, $reminded_keys, true ) ) {
+						continue;
+					}
+					// The release reminder went out moments ago (files saved just as the
+					// goal was reached): its link already lists this item, so don't send
+					// a second email. Older reminders may predate this item's files.
+					$reminded_at = json_decode( (string) $order->get_meta( '_wgdp_release_reminder_sent_at' ), true );
+					$reminded_at = is_array( $reminded_at ) ? $reminded_at : array();
+					if ( is_string( $dedupe_key ) && in_array( (string) (int) $product_id, $reminded_keys, true )
+						&& ( time() - (int) ( $reminded_at[ (string) (int) $product_id ] ?? 0 ) ) < HOUR_IN_SECONDS ) {
+						continue;
+					}
+					// A preorder not charged yet is told separately once it is.
+					if ( $order->get_meta( '_wcpr_campaign_product_id' ) && 'yes' !== $order->get_meta( '_wcpr_charge_succeeded' ) ) {
 						continue;
 					}
 
@@ -2125,25 +2190,35 @@ class WGDP_Order_Handler {
 						$order->get_billing_email(),
 						$order_id,
 						$product_name,
-						$url
+						$url,
+						is_string( $dedupe_key ) ? 'files_added' : 'release'
 					);
 
 					if ( is_wp_error( $mail_result ) ) {
 						$order->add_order_note( sprintf(
-							'WGDP: %s reached its release goal, but the reminder email to provide a Google account failed — %s',
+							is_string( $dedupe_key )
+								? 'WGDP: Files were added to %s, but the reminder email to provide a Google account failed — %s'
+								: 'WGDP: %s reached its release goal, but the reminder email to provide a Google account failed — %s',
 							$product_name,
 							$mail_result->get_error_message()
 						) );
 					} else {
 						$order->add_order_note( sprintf(
-							'WGDP: Sent reminder asking for a Google account now that "%s" has been released.',
+							is_string( $dedupe_key )
+								? 'WGDP: Sent reminder asking for a Google account now that files were added to "%s".'
+								: 'WGDP: Sent reminder asking for a Google account now that "%s" has been released.',
 							$product_name
 						) );
 
 						// Only mark as reminded on a successful send — a failed send
 						// should remain eligible for a future retry, not be silently
 						// dedup-suppressed forever.
-						$reminded_products[] = (int) $product_id;
+						$reminded_products[] = is_int( $dedupe_key ) ? $dedupe_key : (string) $dedupe_key;
+						if ( is_int( $dedupe_key ) ) {
+							// When each product's release reminder went out (product id => time).
+							$reminded_at[ (string) (int) $product_id ] = time();
+							$order->update_meta_data( '_wgdp_release_reminder_sent_at', wp_json_encode( $reminded_at ) );
+						}
 						$order->update_meta_data( '_wgdp_release_reminder_sent_products', wp_json_encode( array_values( array_unique( $reminded_products ) ) ) );
 						$order->save();
 					}

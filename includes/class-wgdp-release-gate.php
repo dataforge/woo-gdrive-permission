@@ -103,19 +103,26 @@ class WGDP_Release_Gate {
 	}
 
 	/**
-	 * Whether a variation WITHOUT digital access ("Includes digital" off, e.g. a
-	 * DVD) still counts toward the product-level sales total: yes unless
-	 * "Counts toward product threshold" is unticked (the box shows ticked by
-	 * default, see variation_counts_toward_product_threshold()). E.g. DVD and
-	 * Blu-ray sales unlocking a show's gated digital version. Sales made before
-	 * 3.4.169 were never counted and are not picked up by a recalculation.
+	 * Whether a variation that gives no digital access right now still counts
+	 * toward the product-level sales total: yes unless "Counts toward product
+	 * threshold" is unticked (the box shows ticked by default, see
+	 * variation_counts_toward_product_threshold()). Covers a DVD without digital
+	 * access, and a variation whose Drive files are not attached yet: every sale
+	 * counts toward unlocking the show's digital version. Sales made before
+	 * 3.4.169 (3.4.170 for variations without files) were never counted and are
+	 * not picked up by a recalculation.
 	 *
 	 * Variations with digital access are unaffected (see
 	 * WGDP_Product_Meta::variation_qualifies_for_digital()).
 	 */
 	public static function is_counted_non_digital_variation( $product_id, $variation_id = 0 ) {
+		// Only variations set up for Woo GDrive Permission: "Includes digital"
+		// explicitly off, or on with a Drive account chosen on the variation itself. (The box is saved as
+		// on for any variation edited in the admin, so on alone proves nothing.)
+		$includes = get_post_meta( $variation_id, '_wgdp_includes_digital', true );
 		return $variation_id
-			&& 'no' === get_post_meta( $variation_id, '_wgdp_includes_digital', true )
+			&& ( 'no' === $includes || ( 'yes' === $includes && '' !== (string) get_post_meta( $variation_id, '_wgdp_account_id', true ) ) )
+			&& ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id )
 			&& self::variation_counts_toward_product_threshold( $product_id, $variation_id );
 	}
 
