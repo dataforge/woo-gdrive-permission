@@ -897,13 +897,17 @@ class WGDP_Product_Meta {
 	 * matches an equivalent one round-tripped through the submitted form
 	 * (which always includes an explicit status).
 	 *
+	 * Order is ignored: the file list can be re-sorted on screen (v3.4.171),
+	 * and only the set of files decides access, so a reordered copy of the
+	 * parent's list still counts as inheriting it.
+	 *
 	 * @param array $a Resources array.
 	 * @param array $b Resources array.
-	 * @return bool True if the arrays represent the same resource set in the same order.
+	 * @return bool True if the arrays represent the same resource set.
 	 */
 	private static function resources_match( $a, $b ) {
 		$normalize = function( $resources ) {
-			return array_map( function( $r ) {
+			$list = array_map( function( $r ) {
 				return array(
 					'id'     => $r['id'] ?? '',
 					'type'   => $r['type'] ?? 'file',
@@ -911,6 +915,10 @@ class WGDP_Product_Meta {
 					'status' => $r['status'] ?? 'active',
 				);
 			}, $resources );
+			usort( $list, function( $x, $y ) {
+				return strcmp( $x['id'], $y['id'] );
+			} );
+			return $list;
 		};
 		return $normalize( $a ) === $normalize( $b );
 	}

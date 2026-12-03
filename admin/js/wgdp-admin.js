@@ -237,6 +237,7 @@
 
         var $container = $button.closest('.options_group, .wgdp-variation-fields');
         var $list = $container.find('.wgdp-resources-list');
+        var rowsBefore = $list.find('.wgdp-resource-row').length;
 
         for (var i = 0; i < data.docs.length; i++) {
             var doc = data.docs[i];
@@ -251,7 +252,36 @@
             }, $list);
         }
 
+        // Only re-sort when a file was actually added, so a pick that adds
+        // nothing leaves the list exactly as it was.
+        if ($list.find('.wgdp-resource-row').length > rowsBefore) {
+            sortResourceRows($list);
+        }
         notifyVariationChanged($list);
+    }
+
+    /**
+     * Sort the file list by name (A-Z, numbers in natural order), active
+     * files first, then retired ones. The saved order follows the list.
+     */
+    function sortResourceRows($list) {
+        var rows = $list.find('.wgdp-resource-row').get();
+        var nameOf = function (row) {
+            return $(row).find('.wgdp-resource-row-info strong').first().text();
+        };
+        rows.sort(function (a, b) {
+            var ra = $(a).hasClass('wgdp-resource-row--retired') ? 1 : 0;
+            var rb = $(b).hasClass('wgdp-resource-row--retired') ? 1 : 0;
+            if (ra !== rb) {
+                return ra - rb;
+            }
+            return nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: 'base' });
+        });
+        var $parent = $(rows[0]).parent();
+        $.each(rows, function (i, row) {
+            $parent.append(row);
+        });
+        reindexResourceRows($list);
     }
 
     /**
