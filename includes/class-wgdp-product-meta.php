@@ -532,18 +532,21 @@ class WGDP_Product_Meta {
 		echo '<button type="button" class="button button-small wgdp-recalculate-var-sales-btn" data-variation-id="' . esc_attr( $variation_id ) . '">' . esc_html__( 'Recalculate', 'woo-gdrive-permission' ) . '</button>';
 		echo '</p>';
 
-		// Counts toward product threshold (always shown).
-		echo '<p class="form-row form-row-full">';
-		echo '<label>';
-		echo '<input type="hidden" name="' . esc_attr( $name_prefix . '[_wgdp_counts_toward_product_threshold]' ) . '" value="no" />';
-		echo '<input type="checkbox" name="' . esc_attr( $name_prefix . '[_wgdp_counts_toward_product_threshold]' ) . '" value="yes"'
-			. checked( $var_counts_toward, 'yes', false ) . ' /> ';
-		echo esc_html__( 'Counts toward product threshold', 'woo-gdrive-permission' );
-		echo '</label>';
-		echo '<br><span class="description">'
-			. esc_html__( 'Sales of this variation count toward the product-level min sales threshold. Uncheck for free/test variations.', 'woo-gdrive-permission' )
-			. '</span>';
-		echo '</p>';
+		// Counts toward product threshold. Hidden when a preorder campaign goal replaces
+		// it; nothing is posted then, so the saved value is kept.
+		if ( WGDP_Preorder_Integration::shows_threshold_setting( $product_id ) ) {
+			echo '<p class="form-row form-row-full">';
+			echo '<label>';
+			echo '<input type="hidden" name="' . esc_attr( $name_prefix . '[_wgdp_counts_toward_product_threshold]' ) . '" value="no" />';
+			echo '<input type="checkbox" name="' . esc_attr( $name_prefix . '[_wgdp_counts_toward_product_threshold]' ) . '" value="yes"'
+				. checked( $var_counts_toward, 'yes', false ) . ' /> ';
+			echo esc_html__( 'Counts toward product threshold', 'woo-gdrive-permission' );
+			echo '</label>';
+			echo '<br><span class="description">'
+				. esc_html__( 'Sales of this variation count toward the product-level min sales threshold. Uncheck for free/test variations.', 'woo-gdrive-permission' )
+				. '</span>';
+			echo '</p>';
+		}
 
 		// Variation release status (shown when variation has its own gate).
 		$has_own_gate = in_array( $var_release_mode, array( 'manual_release', 'min_sales_qty' ), true );

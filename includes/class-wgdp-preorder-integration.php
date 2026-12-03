@@ -46,6 +46,26 @@ class WGDP_Preorder_Integration {
 	}
 
 	/**
+	 * Whether the "Counts toward product threshold" variation setting applies.
+	 * On a preorder product the campaign goal (with its own per-variation setting)
+	 * replaces the sales threshold, unless Min Sales Qty is still in use on the
+	 * product or any of its variations.
+	 */
+	public static function shows_threshold_setting( $product_id ) {
+		$product_id = (int) $product_id;
+		if ( ! self::product_is_preorder( $product_id ) || 'min_sales_qty' === get_post_meta( $product_id, '_wgdp_release_mode', true ) ) {
+			return true;
+		}
+		$product = wc_get_product( $product_id );
+		foreach ( $product ? $product->get_children() : array() as $variation_id ) {
+			if ( 'min_sales_qty' === get_post_meta( (int) $variation_id, '_wgdp_release_mode', true ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Whether buying the product right now is a pledge (campaign enabled, within
 	 * its dates and still collecting). Outside that window Conditional Preorders
 	 * sells it as a normal product: paid at checkout, access granted as usual.
