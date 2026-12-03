@@ -1278,7 +1278,10 @@ class WGDP_Order_Handler {
 					continue;
 				}
 
-				if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+				// A variation without digital access (e.g. a DVD) can still count
+				// toward the product's sales total when explicitly ticked to.
+				$counted_non_digital = WGDP_Release_Gate::is_counted_non_digital_variation( $product_id, $variation_id ?: 0 );
+				if ( ! $counted_non_digital && ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 					continue;
 				}
 
@@ -1288,6 +1291,9 @@ class WGDP_Order_Handler {
 					continue;
 				}
 
+				// No Drive access is granted for a non-digital item, so the
+				// account check below does not apply to it.
+				if ( ! $counted_non_digital ) {
 				// Mirror create_entitlements' account-connectivity check: if no
 				// entitlement will be created for this item, don't advance the
 				// release-gate counter for it either, and don't mark it counted —
@@ -1312,6 +1318,7 @@ class WGDP_Order_Handler {
 						'order_' . $order_id
 					);
 					continue;
+				}
 				}
 
 				$qty = $this->get_effective_item_quantity( $order, $item );

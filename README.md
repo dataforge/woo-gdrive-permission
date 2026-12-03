@@ -18,7 +18,7 @@ Per-recipient entitlement system with OTP verification for granting Google Drive
 - **Variable Product Support** — Assign different Drive resources to different variations (e.g., DVD vs Digital).
 - **Release Gates** — Control when digital content becomes available:
   - **Immediate** — Access granted on verification (default).
-  - **Minimum Sales Qty** — Access granted once a sales threshold is reached.
+  - **Minimum Sales Qty** — Access granted once a sales threshold is reached. Variations count toward it unless "Counts toward product threshold" is unticked, including variations without digital access (e.g. a DVD, so DVD and Blu-ray sales can unlock the digital version). DVD sales made before 3.4.169, or while the box was unticked, are not counted afterwards (a recalculation only rescans counted sales). A variation counts as "without digital access" only when its "Includes Digital Access" box is unticked.
   - **Manual Release** — Admin releases content manually.
 - **Automatic Refund Handling** — Revokes Google Drive permissions when orders are refunded or cancelled. Partial refunds revoke excess entitlements.
 - **Auto-Retry** — Failed Drive grants are retried automatically every 20 minutes.

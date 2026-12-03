@@ -103,6 +103,23 @@ class WGDP_Release_Gate {
 	}
 
 	/**
+	 * Whether a variation WITHOUT digital access ("Includes digital" off, e.g. a
+	 * DVD) still counts toward the product-level sales total: yes unless
+	 * "Counts toward product threshold" is unticked (the box shows ticked by
+	 * default, see variation_counts_toward_product_threshold()). E.g. DVD and
+	 * Blu-ray sales unlocking a show's gated digital version. Sales made before
+	 * 3.4.169 were never counted and are not picked up by a recalculation.
+	 *
+	 * Variations with digital access are unaffected (see
+	 * WGDP_Product_Meta::variation_qualifies_for_digital()).
+	 */
+	public static function is_counted_non_digital_variation( $product_id, $variation_id = 0 ) {
+		return $variation_id
+			&& 'no' === get_post_meta( $variation_id, '_wgdp_includes_digital', true )
+			&& self::variation_counts_toward_product_threshold( $product_id, $variation_id );
+	}
+
+	/**
 	 * Get the current qualifying sales quantity for release gating.
 	 *
 	 * @param int $product_id   Product ID.
@@ -330,7 +347,8 @@ class WGDP_Release_Gate {
 					}
 
 					$variation_id = $item->get_variation_id();
-					if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+					if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 )
+						&& ! self::is_counted_non_digital_variation( $product_id, $variation_id ?: 0 ) ) {
 						continue;
 					}
 
@@ -455,7 +473,8 @@ class WGDP_Release_Gate {
 					if ( (int) $item->get_variation_id() !== (int) $variation_id ) {
 						continue;
 					}
-					if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ) ) {
+					if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id )
+						&& ! self::is_counted_non_digital_variation( $product_id, $variation_id ) ) {
 						continue;
 					}
 

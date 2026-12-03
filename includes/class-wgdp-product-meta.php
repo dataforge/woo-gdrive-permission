@@ -543,7 +543,7 @@ class WGDP_Product_Meta {
 			echo esc_html__( 'Counts toward product threshold', 'woo-gdrive-permission' );
 			echo '</label>';
 			echo '<br><span class="description">'
-				. esc_html__( 'Sales of this variation count toward the product-level min sales threshold. Uncheck for free/test variations.', 'woo-gdrive-permission' )
+				. esc_html__( 'Sales of this variation count toward the product-level min sales threshold, including a variation with no digital access (e.g. a DVD). Uncheck for free/test variations, or to leave it out.', 'woo-gdrive-permission' )
 				. '</span>';
 			echo '</p>';
 		}
