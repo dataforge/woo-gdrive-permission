@@ -227,6 +227,10 @@ class WGDP_Classic_Checkout {
 		$key          = $cart_item_key;
 		$quantity     = max( 0, (int) ( $values['quantity'] ?? 0 ) );
 
+		if ( WGDP_Upgrade_Offers::is_upgrade_cart_item( $values ) ) {
+			return;
+		}
+
 		if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 			return;
 		}

@@ -322,8 +322,8 @@ class WGDP_Order_Handler {
 			}
 			$recipients = array_slice( $recipients, 0, $effective_qty );
 
-			// Check if this item qualifies for digital entitlement.
-			if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+			// Check if this item qualifies for digital entitlement (an upgrade disc has none of its own).
+			if ( WGDP_Upgrade_Offers::is_upgrade_item( $item ) || ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 				continue;
 			}
 
@@ -1275,8 +1275,9 @@ class WGDP_Order_Handler {
 				$variation_id  = $item->get_variation_id();
 				$order_item_id = $item->get_id();
 
-				// Skip if already counted.
-				if ( in_array( $order_item_id, $counted_ids, true ) ) {
+				// Skip if already counted, and upgrade discs: the Digital sale they
+				// replace was counted already.
+				if ( in_array( $order_item_id, $counted_ids, true ) || WGDP_Upgrade_Offers::is_upgrade_item( $item ) ) {
 					continue;
 				}
 
@@ -1561,7 +1562,7 @@ class WGDP_Order_Handler {
 			$variation_id = $item->get_variation_id();
 			$order_item_id = $item->get_id();
 
-			if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+			if ( WGDP_Upgrade_Offers::is_upgrade_item( $item ) || ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 				continue;
 			}
 

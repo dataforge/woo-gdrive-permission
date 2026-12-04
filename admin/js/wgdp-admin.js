@@ -976,6 +976,35 @@
     });
 
     /* =========================================================
+     * "Send upgrade offers" (disc upgrades for Digital buyers)
+     * ========================================================= */
+    $(document).on('click', '.wgdp-send-upgrade-offers-btn', function () {
+        var $btn = $(this);
+        var $box = $btn.closest('.wgdp-upgrade-offers');
+        var resend = $box.find('.wgdp-upgrade-resend').is(':checked');
+        if (!confirm('Email the disc upgrade offer to the Digital buyers of this show' + (resend ? ', including those already sent one' : '') + '?')) {
+            return;
+        }
+        $btn.prop('disabled', true).text('Sending...');
+        $.post(wgdp.ajax_url, {
+            action: 'wgdp_send_upgrade_offers',
+            nonce: wgdp.nonce,
+            product_id: $btn.data('product-id'),
+            resend: resend ? 1 : 0
+        }, function (response) {
+            $btn.prop('disabled', false).text('Send upgrade offers');
+            if (response.success) {
+                alert(response.data.message);
+            } else {
+                alert('Error: ' + wgdpErrorMessage(response.data));
+            }
+        }).fail(function () {
+            $btn.prop('disabled', false).text('Send upgrade offers');
+            alert('Request failed.');
+        });
+    });
+
+    /* =========================================================
      * Variation: "Release Now" AJAX button
      * ========================================================= */
 

@@ -404,6 +404,77 @@ class WGDP_Notification_Email {
 	}
 
 	/**
+	 * Email a Digital buyer the offer to upgrade to a disc, paying the difference.
+	 *
+	 * @param string   $to      Billing email.
+	 * @param WC_Order $order   The original order.
+	 * @param string   $show    Show (product) name.
+	 * @param int      $units   Copies that can be upgraded.
+	 * @param array[]  $options Each: label, price (per copy, after the credit), url.
+	 * @param int      $expires Link expiry (timestamp).
+	 * @return true|WP_Error
+	 */
+	public static function send_upgrade_offer( $to, $order, $show, $units, $options, $expires ) {
+		$show    = wp_strip_all_tags( html_entity_decode( (string) $show, ENT_QUOTES, 'UTF-8' ) );
+		$name    = trim( (string) $order->get_billing_first_name() );
+		$buttons = '';
+		foreach ( $options as $option ) {
+			$buttons .= '<p style="margin:0 0 12px;"><a href="' . esc_url( $option['url'] ) . '" style="display:inline-block;background:#2271b1;color:#fff;text-decoration:none;padding:12px 22px;border-radius:4px;font-weight:600;">'
+				. esc_html( sprintf(
+					/* translators: 1: format, e.g. DVD, 2: price */
+					__( 'Upgrade to %1$s for %2$s', 'woo-gdrive-permission' ),
+					$option['label'],
+					html_entity_decode( wp_strip_all_tags( wc_price( $option['price'] ) ), ENT_QUOTES, 'UTF-8' )
+				) )
+				. '</a></p>';
+		}
+		$copies = $units > 1
+			/* translators: %d: number of copies */
+			? '<p style="color:#333;font-size:15px;line-height:1.5;">' . esc_html( sprintf( __( 'The price is per copy. You ordered %d copies, and you can choose how many to upgrade at checkout.', 'woo-gdrive-permission' ), $units ) ) . '</p>'
+			: '';
+		$content = '<h2 style="color:#1d2327;font-size:20px;margin:0 0 16px;">' . esc_html__( 'Upgrade your order to a disc', 'woo-gdrive-permission' ) . '</h2>'
+			. '<p style="color:#333;font-size:15px;line-height:1.5;">' . esc_html( $name ? sprintf( /* translators: %s: first name */ __( 'Hi %s,', 'woo-gdrive-permission' ), $name ) : __( 'Hello,', 'woo-gdrive-permission' ) ) . '</p>'
+			. '<p style="color:#333;font-size:15px;line-height:1.5;">' . esc_html( sprintf(
+				/* translators: 1: show name, 2: order number */
+				__( 'Thank you for ordering the digital version of %1$s (order #%2$s). The show has not reached the number of orders needed to release it digitally, so you can upgrade to a DVD or Blu-ray instead and pay only the difference. What you paid for the digital version is credited at checkout.', 'woo-gdrive-permission' ),
+				$show,
+				$order->get_order_number()
+			) ) . '</p>'
+			. $buttons
+			. $copies
+			. '<p style="color:#333;font-size:15px;line-height:1.5;">' . esc_html__( 'The disc is shipped to you. If the show does reach its goal later, you will still get the digital version from your original order.', 'woo-gdrive-permission' ) . '</p>'
+			. '<p style="color:#666;font-size:13px;line-height:1.5;">' . esc_html( sprintf(
+				/* translators: %s: date */
+				__( 'These links are just for your order and work until %s. If you are happy to wait for the digital version, you do not need to do anything.', 'woo-gdrive-permission' ),
+				wp_date( get_option( 'date_format' ), $expires )
+			) ) . '</p>';
+
+		return self::send(
+			$to,
+			/* translators: %s: show name */
+			sprintf( __( 'Upgrade your %s order to DVD or Blu-ray', 'woo-gdrive-permission' ), $show ),
+			self::get_html_wrapper( $content )
+		);
+	}
+
+	/**
+	 * Alert the site admin about a disc upgrade that needs checking.
+	 *
+	 * @return true|WP_Error
+	 */
+	public static function send_admin_upgrade_alert( $message ) {
+		$to = get_option( 'admin_email' );
+		if ( ! is_email( $to ) ) {
+			return new WP_Error( 'wgdp_no_admin_email', 'No admin email is set.' );
+		}
+		return self::send(
+			$to,
+			'[' . wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) . '] Disc upgrade needs checking',
+			self::get_html_wrapper( '<p style="color:#333;font-size:15px;line-height:1.5;">' . esc_html( $message ) . '</p>' )
+		);
+	}
+
+	/**
 	 * Send an HTML email via wp_mail.
 	 */
 	private static function send( $to, $subject, $html ) {

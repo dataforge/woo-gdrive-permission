@@ -107,8 +107,8 @@ class WGDP_Blocks_Integration implements IntegrationInterface {
 			$legacy_key   = $product_id . '_' . ( $variation_id ?: 0 );
 			$cart_key     = '';
 
-			// Check if this item qualifies for digital entitlement.
-			if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+			// Check if this item qualifies for digital entitlement (an upgrade disc has none of its own).
+			if ( WGDP_Upgrade_Offers::is_upgrade_item( $item ) || ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 				continue;
 			}
 
@@ -229,6 +229,11 @@ class WGDP_Blocks_Integration implements IntegrationInterface {
 
 		$queue = array();
 		foreach ( WC()->cart->get_cart() as $cart_key => $cart_item ) {
+			// Upgrade lines get no recipients and are skipped when saving: keep them
+			// out of the queue so a normal copy of the same disc keeps its own key.
+			if ( WGDP_Upgrade_Offers::is_upgrade_cart_item( $cart_item ) ) {
+				continue;
+			}
 			$product_id   = (int) ( $cart_item['product_id'] ?? 0 );
 			$variation_id = (int) ( $cart_item['variation_id'] ?? 0 );
 			$key          = $product_id . '_' . ( $variation_id ?: 0 );

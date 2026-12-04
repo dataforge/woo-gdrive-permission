@@ -414,7 +414,7 @@ class WGDP_Self_Service {
 			$product_id   = $item->get_product_id();
 			$variation_id = $item->get_variation_id();
 
-			if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+			if ( WGDP_Upgrade_Offers::is_upgrade_item( $item ) || ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 				continue;
 			}
 
@@ -788,7 +788,7 @@ class WGDP_Self_Service {
 			$variation_id = $item->get_variation_id();
 
 			// Verify item qualifies.
-			if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+			if ( WGDP_Upgrade_Offers::is_upgrade_item( $item ) || ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 				continue;
 			}
 

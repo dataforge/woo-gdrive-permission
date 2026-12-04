@@ -1372,7 +1372,7 @@ class WGDP_Entitlements {
 			$product_id   = $item->get_product_id();
 			$variation_id = $item->get_variation_id();
 
-			if ( ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
+			if ( WGDP_Upgrade_Offers::is_upgrade_item( $item ) || ! WGDP_Product_Meta::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 				return new WP_Error( 'wgdp_item_not_digital', 'This item does not qualify for digital access.' );
 			}
 
@@ -1760,6 +1760,10 @@ class WGDP_Entitlements {
 			    OR digital_flag.meta_value IS NULL OR digital_flag.meta_value = '' OR digital_flag.meta_value = 'yes'
 			  )
 			  AND explicit_empty_flag.meta_value IS NULL
+			  AND NOT EXISTS (
+			    SELECT 1 FROM {$order_itemmeta} upgrade_meta
+			    WHERE upgrade_meta.order_item_id = oi.order_item_id AND upgrade_meta.meta_key = '_wgdp_upgrade_of_item'
+			  )
 			  {$extra_where}
 			  AND GREATEST(0, CAST(qty_meta.meta_value AS UNSIGNED) - COALESCE(refund_totals.refunded_qty, 0)) > COALESCE(ent_counts.active_count, 0)
 		";
@@ -1861,6 +1865,10 @@ class WGDP_Entitlements {
 				    OR digital_flag.meta_value IS NULL OR digital_flag.meta_value = '' OR digital_flag.meta_value = 'yes'
 				  )
 				  AND explicit_empty_flag.meta_value IS NULL
+				  AND NOT EXISTS (
+				    SELECT 1 FROM {$order_itemmeta} upgrade_meta
+				    WHERE upgrade_meta.order_item_id = oi.order_item_id AND upgrade_meta.meta_key = '_wgdp_upgrade_of_item'
+				  )
 				  AND GREATEST(0, CAST(qty_meta.meta_value AS UNSIGNED) - COALESCE(refund_totals.refunded_qty, 0)) > COALESCE(ent_counts.active_count, 0)
 			) AS sub
 		";

@@ -20,6 +20,7 @@ Per-recipient entitlement system with OTP verification for granting Google Drive
   - **Immediate** — Access granted on verification (default).
   - **Minimum Sales Qty** — Access granted once a sales threshold is reached. Variations count toward it unless "Counts toward product threshold" is unticked, including variations that give no digital access, or whose Drive files are not attached yet (so DVD and Blu-ray sales can unlock the digital version). Such sales made before 3.4.169/3.4.170, or while the box was unticked, are not counted afterwards (a recalculation only rescans counted sales). Digital access is set up when the buyer gives a Google email (at checkout, or from the link in their order email). A buyer who bought before the option had Drive files was not asked at checkout. When files are added to it, those buyers are emailed a link to give their Google account, but only once the item is released: while a sales goal isn't met nothing is sent, and the release email asks them when it is. They can also use the link in their order emails, or an admin can add it on the order.
   - **Manual Release** — Admin releases content manually.
+- **Disc Upgrade Offers** — When a show (variable product) is held by a sales goal or manual release, its paid Digital buyers can be offered an upgrade to the show's own DVD or Blu-ray, paying only the difference. See [Disc upgrade offers](#disc-upgrade-offers).
 - **Automatic Refund Handling** — Revokes Google Drive permissions when orders are refunded or cancelled. Partial refunds revoke excess entitlements.
 - **Auto-Retry** — Failed Drive grants are retried automatically every 20 minutes.
 - **Block Checkout Support** — Full integration with WooCommerce Blocks checkout.
@@ -74,6 +75,17 @@ Located at **WooCommerce > Woo GDrive Permission > Access Manager**:
 - Searchable/filterable entitlement table.
 - Inline actions: assign email, resend OTP, change recipient, verify permission, revoke access.
 
+### Disc upgrade offers
+
+On a show that is not released yet, the Drive panel shows **Disc upgrade offers**, with the number of paid Digital order lines that can still be upgraded. **Send upgrade offers** emails each of those buyers at their billing address (once; tick "Also resend" to send again with a new link, which retires the old one). Nothing is sent automatically.
+
+- **Who:** paid Digital lines only: no shipping, counted toward the show's goal, order Processing or Completed, not refunded. Not Digital Test.
+- **The link** works for guests. It holds a random token (stored only as a hash, valid 180 days) for that order line. It puts the chosen DVD or Blu-ray in the cart, fills in the address from the original order and goes to checkout. It stops working once the show is released.
+- **Price:** the cart line is the show's real DVD or Blu-ray at its normal price. What the buyer paid for Digital comes off as a coupon line, `upgrade-credit-<order>-<line>`, so WooCommerce and the RepairShopr invoice both show the disc at full price and the credit, and the disc's stock goes down as for any sale. The credit applies only to its upgrade line, other coupons don't apply to that line, and it can't be removed while the upgrade is in the cart.
+- **Units:** tracked per original order line. A buyer with 2 Digital can upgrade both, or 1 to DVD and 1 to Blu-ray. Unpaid upgrade checkouts hold their units for an hour; failed or cancelled upgrade orders, and refunds of the upgrade line, free them. Both checkouts check the units left under a lock.
+- **Counting:** an upgrade line never counts toward the show's goal and gets no digital access of its own; the buyer keeps that through the original Digital line, so they still get the digital version if the show reaches its goal later.
+- **Notes and alerts:** both orders get notes. If an original Digital line ends up with more paid upgrades than paid units (refunded, cancelled, or upgraded twice), the site admin is emailed.
+
 ### Dashboard Widget
 
 The **GDrive Entitlements** widget on the WordPress dashboard shows:
@@ -83,13 +95,14 @@ The **GDrive Entitlements** widget on the WordPress dashboard shows:
 
 ## Email Notifications
 
-The plugin sends three types of emails:
+The plugin sends these emails (among others):
 
 | Email | When | Contains |
 |-------|------|----------|
 | Verification | After email submitted | 6-digit OTP + claim link |
 | Access Granted | After OTP verified | Google Drive link |
 | Access Revoked | On refund or admin action | Revocation notice |
+| Disc upgrade offer | Admin presses "Send upgrade offers" | DVD / Blu-ray upgrade links with prices |
 
 ## License
 

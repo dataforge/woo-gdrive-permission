@@ -211,6 +211,11 @@ class WGDP_Product_Meta {
 						<button type="button" class="button button-small wgdp-release-now-btn" data-product-id="<?php echo esc_attr( $product_id ); ?>"><?php esc_html_e( 'Release Digital Now', 'woo-gdrive-permission' ); ?></button>
 					<?php endif; ?>
 				</p>
+				<?php
+				if ( ! $is_released ) {
+					WGDP_Upgrade_Offers::render_admin_box( $product_id );
+				}
+				?>
 				<?php endif; ?>
 			</div>
 		</div>
@@ -772,6 +777,11 @@ class WGDP_Product_Meta {
 			$product_id   = $cart_item['product_id'] ?? 0;
 			$variation_id = $cart_item['variation_id'] ?? 0;
 			$quantity     = $cart_item['quantity'] ?? 1;
+
+			// A disc bought as an upgrade of a Digital order has no digital access of its own.
+			if ( WGDP_Upgrade_Offers::is_upgrade_cart_item( $cart_item ) ) {
+				continue;
+			}
 
 			if ( ! self::variation_qualifies_for_digital( $product_id, $variation_id ?: 0 ) ) {
 				continue;
